@@ -1,0 +1,11 @@
+# CoD Weapon Lab — runtime-only dependencies (Python 3.11–3.13; 3.14 uses stdlib compression.zstd)
+#
+#     python -m venv .venv
+#     .\.venv\Scripts\python.exe -m pip install -r requirements-runtime.txt
+
+fastapi==0.141.1
+uvicorn==0.52.4
+python-multipart==0.0.32
+pywebview==6.2.1
+pythonnet==3.1.0
+pyzstd>=0.16.0; python_version < "3.14"

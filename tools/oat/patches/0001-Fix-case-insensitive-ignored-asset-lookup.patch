@@ -1,0 +1,61 @@
+From e41b9259dd79b3a18653f2f873e581c8697200bc Mon Sep 17 00:00:00 2001
+From: Bot Warfare Reborn Maintainers <noreply@users.noreply.github.com>
+Date: Tue, 22 Sep 2026 11:20:07 +0200
+Subject: [PATCH] Fix case-insensitive ignored asset lookup
+
+---
+ src/ObjLoading/Asset/AssetCreationContext.cpp |  5 +++--
+ .../Asset/IgnoredAssetLookupTest.cpp          | 20 +++++++++++++++++++
+ 2 files changed, 23 insertions(+), 2 deletions(-)
+ create mode 100644 test/ObjLoadingTests/Asset/IgnoredAssetLookupTest.cpp
+
+diff --git a/src/ObjLoading/Asset/AssetCreationContext.cpp b/src/ObjLoading/Asset/AssetCreationContext.cpp
+index eb1863e..8b5eaf1 100644
+--- a/src/ObjLoading/Asset/AssetCreationContext.cpp
++++ b/src/ObjLoading/Asset/AssetCreationContext.cpp
+@@ -25,13 +25,14 @@ IgnoredAssetLookup::IgnoredAssetLookup(const AssetList& assetList)
+     m_ignored_asset_lookup.reserve(assetList.m_entries.size());
+     for (const auto& asset : assetList.m_entries)
+     {
+-        m_ignored_asset_lookup.emplace(asset.m_name, asset.m_type);
++        m_ignored_asset_lookup.emplace(XAssetInfoGeneric::NormalizeAssetName(asset.m_name), asset.m_type);
+     }
+ }
+ 
+ bool IgnoredAssetLookup::IsAssetIgnored(const asset_type_t assetType, const std::string& name) const
+ {
+-    const auto entries = m_ignored_asset_lookup.equal_range(name);
++    const auto normalizedName = XAssetInfoGeneric::NormalizeAssetName(name);
++    const auto entries = m_ignored_asset_lookup.equal_range(normalizedName);
+ 
+     for (auto i = entries.first; i != entries.second; ++i)
+     {
+diff --git a/test/ObjLoadingTests/Asset/IgnoredAssetLookupTest.cpp b/test/ObjLoadingTests/Asset/IgnoredAssetLookupTest.cpp
+new file mode 100644
+index 0000000..b02aec3
+--- /dev/null
++++ b/test/ObjLoadingTests/Asset/IgnoredAssetLookupTest.cpp
+@@ -0,0 +1,20 @@
++#include "Asset/AssetCreationContext.h"
++
++#include <catch2/catch_test_macros.hpp>
++
++namespace
++{
++    TEST_CASE("IgnoredAssetLookup normalizes asset names", "[asset][ignored]")
++    {
++        constexpr asset_type_t ASSET_TYPE_XANIM = 4;
++        AssetList assetList;
++        assetList.m_entries.emplace_back(ASSET_TYPE_XANIM, "viewmodel_ump45_ads_up", true);
++
++        const IgnoredAssetLookup lookup(assetList);
++
++        CHECK(lookup.IsAssetIgnored(ASSET_TYPE_XANIM, "viewmodel_ump45_ADS_up"));
++        CHECK(lookup.IsAssetIgnored(ASSET_TYPE_XANIM, " VIEWMODEL_UMP45_ADS_UP "));
++        CHECK_FALSE(lookup.IsAssetIgnored(ASSET_TYPE_XANIM + 1, "viewmodel_ump45_ADS_up"));
++        CHECK_FALSE(lookup.IsAssetIgnored(ASSET_TYPE_XANIM, "viewmodel_ump45_ads_down"));
++    }
++} // namespace
+-- 
+2.54.0.windows.1
+

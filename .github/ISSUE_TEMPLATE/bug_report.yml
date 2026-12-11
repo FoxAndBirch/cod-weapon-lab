@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug, build error, or UI issue in CoD Weapon Lab (MW3 / Plutonium IW5)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **CoD Weapon Lab**! Please fill out the details below so we can reproduce and fix it quickly.
+
+  - type: input
+    id: codlab_version
+    attributes:
+      label: CoD Weapon Lab Version & Package
+      description: Version tag and whether you used `Setup.exe`, `Portable.zip`, or Python source.
+      placeholder: "v1.0.0 (Setup.exe)"
+    validations:
+      required: true
+
+  - type: input
+    id: plutonium_version
+    attributes:
+      label: Plutonium IW5 Version / Build
+      description: Shown in the Plutonium launcher or MW3 main menu.
+      placeholder: "r4850"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_route
+    attributes:
+      label: Mod Install Route
+      options:
+        - Mod Folder (mods/<slug>/mod.ff)
+        - Core Patch (patch_mp.ff)
+        - Not installed yet (editor / startup issue)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened & Steps to Reproduce
+      description: Include which weapon(s), attachments, or stats you edited and what went wrong.
+      placeholder: "1. Opened M4A1\n2. Changed fire time...\n3. Clicked Build & Install..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Message or Log Snippet
+      description: Paste any error dialog text or relevant lines from `%LOCALAPPDATA%\CodLab\logs\codlab.log` (please strip any personal paths if desired).
+      placeholder: "Paste log lines here..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Quick Check
+      options:
+        - label: MW3 / Plutonium was completely closed while building or installing.
+        - label: I tested in LAN mode (not online servers).

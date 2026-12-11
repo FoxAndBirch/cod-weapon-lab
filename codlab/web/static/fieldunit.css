@@ -1,0 +1,2101 @@
+/* Field Unit -- the second look for the Weapon Lab.
+
+   Windows 98's construction (bevels, square corners, sunken fields, folder
+   tabs) in the palette of the MW3 cover and the test equipment it resembles:
+   light grey metal, black display windows, one glowing green.
+
+   ONE RULE: the frame is quiet, only live values glow. Green belongs to
+   numbers the user is changing or reading back; nothing decorative gets it.
+   Prose sits on paper, never on metal.
+
+   EVERY RULE IS SCOPED under [data-theme="fieldunit"] on <html>. With the
+   attribute absent this file matches nothing and its fonts are never
+   downloaded, so the classic theme cannot be moved by anything written here.
+   applyTheme() in app.js sets and clears the attribute.
+
+   Design reference: the "Weapon Lab: Field Unit theme" mockup canvas. */
+
+/* ── fonts ─────────────────────────────────────────────────────
+   Bundled, because the app runs offline from a folder. Latin subsets only;
+   every legend, label and number here is ASCII. Licences sit beside them in
+   fonts/ and must ship with them (OFL for three, Apache 2.0 for the marker). */
+
+@font-face {
+  font-family: 'Barlow Condensed'; font-style: normal; font-weight: 500;
+  font-display: swap; src: url('fonts/barlow-condensed-500.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600;
+  font-display: swap; src: url('fonts/barlow-condensed-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Condensed'; font-style: normal; font-weight: 700;
+  font-display: swap; src: url('fonts/barlow-condensed-700.woff2') format('woff2');
+}
+/* One variable file; Google served the same bytes for 400, 500 and 600. */
+@font-face {
+  font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 100 700;
+  font-display: swap; src: url('fonts/ibm-plex-sans-variable.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Share Tech Mono'; font-style: normal; font-weight: 400;
+  font-display: swap; src: url('fonts/share-tech-mono-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Permanent Marker'; font-style: normal; font-weight: 400;
+  font-display: swap; src: url('fonts/permanent-marker-400.woff2') format('woff2');
+}
+
+/* ── tokens ────────────────────────────────────────────────────
+   The classic theme builds most surfaces on these variables, so redefining
+   them does most of the work. What is left below is the surfaces app.css
+   gives literal colours. */
+
+[data-theme="fieldunit"] {
+  color-scheme: light;
+
+  --bg:        #DADBD6;   /* painted steel */
+  --bg-raised: #DADBD6;
+  --bg-inset:  #FFFFFF;   /* the white of a sunken field */
+  --bg-hover:  #E6E7E3;
+  --line:      #8A8C86;
+  --line-soft: #C3C4BF;
+
+  --text:       #121312;  /* silkscreen */
+  --text-dim:   #3A3D38;
+  --text-faint: #4C4F48;  /* 6:1 on the chassis; the quiet grey stays legible */
+
+  /* Brass has no place here. "Changed" is dark phosphor on metal, which reads
+     at 7:1; the bright phosphor is kept for the display windows. */
+  --accent:     #2F4D0C;
+  --accent-dim: #6FA51F;
+  --primary:    #121312;
+  --good:       #3F7A12;
+  --bad:        #9C1F16;   /* 4.9:1 on a pressed rail row; #B8241A was 3.9 */
+  --warn:       #9A5E0E;
+
+  --radius: 0px;
+  --sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Share Tech Mono', ui-monospace, Consolas, monospace;
+
+  /* Charts draw on black scope screens, so they get their own palette
+     (charts.js reads these first and falls back to the page's). */
+  --chart-text:      #9FE22E;
+  --chart-dim:       #6FA51F;
+  --chart-faint:     #4A6E1A;
+  --chart-line:      #1B3510;
+  --chart-line-soft: #12240B;
+  --chart-inset:     #050805;
+  --chart-accent:    #9FE22E;
+  /* The numbers go inside the plot, as a scope prints them on its glass. */
+  --chart-labels:    inside;
+  /* And its traces bloom in their own colour, this many px (glow() in charts.js),
+     around a core taken this far toward white (hotCore()). */
+  --chart-glow:      9;
+  --chart-hot:       0.8;
+
+  /* The four bevels everything is built from, as Windows 98 drew them. */
+  --fu-raised:  inset -1px -1px 0 #151614, inset 1px 1px 0 #FFFFFF, inset -2px -2px 0 #8A8C86, inset 2px 2px 0 #E9EAE6;
+  --fu-pressed: inset 1px 1px 0 #151614, inset -1px -1px 0 #FFFFFF, inset 2px 2px 0 #8A8C86, inset -2px -2px 0 #E9EAE6;
+  --fu-field:   inset 1px 1px 0 #8A8C86, inset -1px -1px 0 #FFFFFF, inset 2px 2px 0 #151614, inset -2px -2px 0 #D6D7D2;
+  --fu-thin:    inset 1px 1px 0 #8A8C86, inset -1px -1px 0 #FFFFFF;
+  --fu-etched:  inset 1px 1px 0 #FFFFFF, 1px 1px 0 #FFFFFF;
+
+  --fu-screen:   #060805;
+  --fu-phosphor: #9FE22E;
+  /* The glow, in one place, white-hot as the model scope's lines: a live
+     value's core runs near white (--fu-lit) and the green moves out into a
+     pale ring, a bloom and a faint haze. Text on a screen takes --fu-lit and
+     --fu-glow; the long, quiet text of a console stays green with -soft. A
+     lamp takes its colour's white-hearted lens and halo after its bezel. */
+  --fu-lit:        #E8FFC6;
+  --fu-glow:       0 0 1px rgba(214,255,160,0.9), 0 0 4px rgba(159,226,46,0.95), 0 0 10px rgba(159,226,46,0.6), 0 0 22px rgba(159,226,46,0.28);
+  --fu-glow-soft:  0 0 1px rgba(159,226,46,0.5), 0 0 6px rgba(159,226,46,0.5);
+  --fu-halo-green: 0 0 3px 1px rgba(226,255,182,0.95), 0 0 9px 4px rgba(159,226,46,0.7), 0 0 26px 9px rgba(159,226,46,0.28);
+  --fu-halo-amber: 0 0 3px 1px rgba(255,236,196,0.95), 0 0 9px 4px rgba(255,178,63,0.7), 0 0 26px 9px rgba(255,178,63,0.28);
+  --fu-halo-red:   0 0 3px 1px rgba(255,214,206,0.95), 0 0 9px 4px rgba(229,55,43,0.7), 0 0 26px 9px rgba(229,55,43,0.28);
+  --fu-lamp-green: radial-gradient(circle at 42% 38%, #FFFFFF 0%, #EFFFD2 24%, #9FE22E 60%, #4A7412 100%);
+  --fu-lamp-amber: radial-gradient(circle at 42% 38%, #FFFFFF 0%, #FFF3D6 24%, #FFB23F 60%, #8A520B 100%);
+  --fu-lamp-red:   radial-gradient(circle at 42% 38%, #FFFFFF 0%, #FFE2DC 24%, #E5372B 60%, #6E120C 100%);
+  --fu-paper:    #F3F0E7;
+  --fu-legend:   'Barlow Condensed', 'Arial Narrow', sans-serif;
+  /* Screws, the concept's drawing, each slot at its own angle as real ones sit. */
+  --fu-screw-a: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='4.2' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1'/%3E%3Cline x1='2.4' y1='6.6' x2='7.6' y2='3.4' stroke='%233A3D38' stroke-width='1.3'/%3E%3C/svg%3E");
+  --fu-screw-b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='4.2' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1'/%3E%3Cline x1='2.4' y1='3.4' x2='7.6' y2='6.6' stroke='%233A3D38' stroke-width='1.3'/%3E%3C/svg%3E");
+  --fu-screw-c: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='4.2' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1'/%3E%3Cline x1='5' y1='1.6' x2='5' y2='8.4' stroke='%233A3D38' stroke-width='1.3'/%3E%3C/svg%3E");
+  --fu-screw-d: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='4.2' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1'/%3E%3Cline x1='1.6' y1='5' x2='8.4' y2='5' stroke='%233A3D38' stroke-width='1.3'/%3E%3C/svg%3E");
+  --fu-scan:     repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(0,0,0,0.34) 2px, rgba(0,0,0,0.34) 3px);
+}
+
+/* Square corners everywhere. Round things stay round: lamps and dots are
+   physical parts, not panels. Inside :where() so the reset weighs nothing,
+   and a lamp below that asks for 50% with !important gets it -- written as a
+   plain selector, five :not()s outweighed every such rule and squared them. */
+[data-theme="fieldunit"] :where(*:not(.seg-dot, .check-dot, .view-dot, .hint, .legend-key)) {
+  border-radius: 0 !important;
+}
+
+[data-theme="fieldunit"] body { font-family: var(--sans); }
+
+/* Keyboard focus the Windows 98 way: a dotted rectangle, inside the control. */
+[data-theme="fieldunit"] button:focus-visible,
+[data-theme="fieldunit"] a:focus-visible,
+[data-theme="fieldunit"] summary:focus-visible,
+[data-theme="fieldunit"] [tabindex]:focus-visible {
+  outline: 1px dotted #121312; outline-offset: -4px;
+}
+[data-theme="fieldunit"] select:focus-visible,
+[data-theme="fieldunit"] input:focus-visible,
+[data-theme="fieldunit"] textarea:focus-visible {
+  outline: 1px dotted #121312; outline-offset: 2px;
+}
+
+/* ── legends ───────────────────────────────────────────────────
+   Everything silkscreened on metal: condensed capitals, tracked wide. */
+
+[data-theme="fieldunit"] .field-inline > span,
+[data-theme="fieldunit"] .attachbar-label,
+[data-theme="fieldunit"] .tree-group-head,
+[data-theme="fieldunit"] .rail-h,
+[data-theme="fieldunit"] .graph-jump-label,
+[data-theme="fieldunit"] .field > span,
+[data-theme="fieldunit"] .stat-sub > summary,
+[data-theme="fieldunit"] .plan-section-head,
+[data-theme="fieldunit"] .settings-row > span,
+[data-theme="fieldunit"] .settings-look > label {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--text);
+}
+
+/* ── top bar ───────────────────────────────────────────────────
+   The control strip under a window's title: chassis, etched off the page. */
+
+[data-theme="fieldunit"] .topbar {
+  background: var(--bg);
+  border-bottom: 1px solid #8A8C86;
+  box-shadow: 0 1px 0 #FFFFFF;
+}
+/* The brand becomes a black name plate: the only title a web page gets. */
+[data-theme="fieldunit"] .brand {
+  padding: 5px 10px; background-color: #0B0C0B;
+  background-image: linear-gradient(90deg, #0B0C0B 0%, #2A2D29 100%);
+  box-shadow: var(--fu-pressed);
+}
+[data-theme="fieldunit"] .brand-mark {
+  width: 10px; height: 10px; border-radius: 50% !important;
+  background: var(--fu-lamp-green);
+  box-shadow: var(--fu-halo-green);
+}
+/* The finished atom as the emblem (paintBrandAtom in app.js): a small tube
+   set into the plate where the lamp was. */
+[data-theme="fieldunit"] .brand-atom {
+  display: block; width: 38px; height: 26px; flex: none; border-radius: 6px;
+  background: #050704; box-shadow: inset 0 0 0 1px #000000, 0 0 0 1px #3A3D38, inset 0 0 6px rgba(0,0,0,0.8);
+}
+[data-theme="fieldunit"] .brand:has(.brand-atom) .brand-mark { display: none; }
+[data-theme="fieldunit"] .brand:has(.brand-atom) { padding-top: 4px; padding-bottom: 4px; padding-left: 5px; gap: 8px; }
+[data-theme="fieldunit"] .brand-name {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 15px;
+  letter-spacing: 0.16em; text-transform: uppercase; color: #FFFFFF;
+}
+/* In the app's own window its title bar names it just above (#appFrame), so
+   the plate is the atom alone, a size up, and the name is kept only for
+   screen readers. A browser tab has no such bar and keeps the name. */
+[data-theme="fieldunit"][data-host="window"] .brand:has(.brand-atom) { padding: 4px; gap: 0; }
+[data-theme="fieldunit"][data-host="window"] .brand-atom { width: 48px; height: 32px; }
+[data-theme="fieldunit"][data-host="window"] .brand:has(.brand-atom) .brand-name {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ── fields ────────────────────────────────────────────────────── */
+
+[data-theme="fieldunit"] select,
+[data-theme="fieldunit"] input[type=search],
+[data-theme="fieldunit"] input[type=text],
+[data-theme="fieldunit"] input[type=number],
+[data-theme="fieldunit"] input:not([type]),
+[data-theme="fieldunit"] textarea {
+  background: #FFFFFF; color: #121312;
+  border: none; box-shadow: var(--fu-field);
+  padding: 5px 8px;
+}
+/* The closed box is drawn the same in every browser: the native arrow off
+   (appearance: none) and 98's drop button drawn in at the right edge. Only
+   the list that opens depends on the browser (see "drop-down lists"). */
+[data-theme="fieldunit"] select {
+  -webkit-appearance: none; appearance: none; cursor: pointer; padding-right: 27px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='20'%3E%3Crect width='18' height='20' fill='%23DADBD6'/%3E%3Cpath d='M0 0H18V1H1V20H0Z' fill='%23FFFFFF'/%3E%3Cpath d='M17 0H18V20H0V19H17Z' fill='%23151614'/%3E%3Cpath d='M1 18H17V19H1ZM16 1H17V19H16Z' fill='%238A8C86'/%3E%3Cpath d='M5 8H13L9 13Z' fill='%23121312'/%3E%3C/svg%3E") no-repeat right 3px center / 18px 20px, #FFFFFF;
+}
+[data-theme="fieldunit"] select:focus,
+[data-theme="fieldunit"] input:focus,
+[data-theme="fieldunit"] textarea:focus { border: none; }
+
+/* ── buttons ───────────────────────────────────────────────────── */
+
+[data-theme="fieldunit"] .btn {
+  background: var(--bg); color: #121312;
+  border: none; box-shadow: var(--fu-raised);
+  font-family: var(--fu-legend); font-weight: 600; font-size: 14px;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  padding: 5px 13px; transition: none;
+}
+[data-theme="fieldunit"] .btn:hover:not(:disabled) { background: #E2E3DF; border: none; }
+[data-theme="fieldunit"] .btn:active:not(:disabled) {
+  box-shadow: var(--fu-pressed); padding: 6px 12px 4px 14px;
+}
+/* Disabled the way 98 drew it: engraved text, not a faded button. */
+[data-theme="fieldunit"] .btn:disabled {
+  opacity: 1; color: #8A8C86; text-shadow: 1px 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .btn-sm { font-size: 12px; padding: 3px 9px; }
+/* The default action: the black outline 98 put round the button Enter presses. */
+[data-theme="fieldunit"] .btn-primary {
+  background: var(--bg); color: #121312;
+  outline: 1px solid #121312; outline-offset: -1px;
+}
+[data-theme="fieldunit"] .btn-primary:hover:not(:disabled) { background: #E2E3DF; }
+/* Heavy: an action that reaches outside the app. */
+[data-theme="fieldunit"] .btn-accent {
+  background: #1B1C1A; color: #F1F2EE; font-weight: 700; letter-spacing: 0.14em;
+  box-shadow: inset -1px -1px 0 #000000, inset 1px 1px 0 #6A6D66, inset -2px -2px 0 #0B0C0B, inset 2px 2px 0 #3E413B;
+}
+[data-theme="fieldunit"] .btn-accent:hover:not(:disabled) { background: #2A2C29; }
+[data-theme="fieldunit"] .btn-accent:disabled { color: #6A6D66; text-shadow: none; }
+/* Throwing work away is a red key with a hazard strip, not a grey one with
+   red letters: Discard everything, a card's Discard all, and the dialog that
+   asks before either. */
+[data-theme="fieldunit"] .btn-hazard {
+  padding-left: 20px; color: #FFFFFF;
+  background: repeating-linear-gradient(-45deg, #121312 0px, #121312 3px, #E0B21B 3px, #E0B21B 6px) left 4px center / 8px calc(100% - 8px) no-repeat, #B8241A;
+  box-shadow: inset -1px -1px 0 #3A0A06, inset 1px 1px 0 #F08A80, inset -2px -2px 0 #6E120C, inset 2px 2px 0 #D8483C;
+  text-shadow: 0 1px 0 rgba(0,0,0,0.35);
+}
+[data-theme="fieldunit"] .btn-hazard:hover:not(:disabled) {
+  background: repeating-linear-gradient(-45deg, #121312 0px, #121312 3px, #E0B21B 3px, #E0B21B 6px) left 4px center / 8px calc(100% - 8px) no-repeat, #CC2E22;
+}
+[data-theme="fieldunit"] .btn-hazard:active:not(:disabled) {
+  box-shadow: inset 1px 1px 0 #3A0A06, inset -1px -1px 0 #F08A80, inset 2px 2px 0 #6E120C;
+  padding-left: 21px;
+}
+[data-theme="fieldunit"] .btn-hazard:disabled { opacity: 0.45; color: #FFFFFF; text-shadow: none; }
+[data-theme="fieldunit"] .btn-danger { background: var(--bg); color: #9C1F16; }
+[data-theme="fieldunit"] .btn-danger:hover:not(:disabled) { background: #EFE0DD; }
+/* Ghost buttons are flat until you point at them, like a 98 toolbar button. */
+[data-theme="fieldunit"] .btn-ghost { background: transparent; box-shadow: none; color: #3A3D38; }
+[data-theme="fieldunit"] .btn-ghost:hover:not(:disabled) { background: var(--bg); box-shadow: var(--fu-raised); color: #121312; }
+
+/* ── pills, as status lamps with a readout ───────────────────── */
+
+[data-theme="fieldunit"] .pill {
+  background: var(--fu-screen); border: none; box-shadow: var(--fu-field);
+  font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em;
+  padding: 3px 9px; color: var(--fu-lit); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .pill-dirty,
+[data-theme="fieldunit"] #dirtyFlag:hover,
+[data-theme="fieldunit"] #dirtyFlag:disabled:hover {
+  background: var(--fu-screen); color: #FFB23F; text-shadow: 0 0 6px rgba(255,178,63,0.6);
+}
+[data-theme="fieldunit"] .pill-installed { color: var(--fu-lit); }
+/* Each readout has its lamp: amber for unsaved work, green for what is in the game. */
+[data-theme="fieldunit"] .pill-dirty::before,
+[data-theme="fieldunit"] .pill-installed::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px;
+  border-radius: 50%; vertical-align: 0;
+}
+[data-theme="fieldunit"] .pill-dirty::before {
+  background: var(--fu-lamp-amber);
+  box-shadow: var(--fu-halo-amber);
+}
+[data-theme="fieldunit"] .pill-installed::before {
+  background: var(--fu-lamp-green);
+  box-shadow: var(--fu-halo-green);
+}
+
+/* The top bar's pickers (game, mod, version) are LED windows with a 98 drop
+   button at the right edge. The native arrow goes (appearance: none) and the
+   button is drawn instead: raised grey, black triangle. The list that drops
+   open stays light, so it reads like every other list in the app. */
+[data-theme="fieldunit"] .topbar select {
+  -webkit-appearance: none; appearance: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='20'%3E%3Crect width='18' height='20' fill='%23DADBD6'/%3E%3Cpath d='M0 0H18V1H1V20H0Z' fill='%23FFFFFF'/%3E%3Cpath d='M17 0H18V20H0V19H17Z' fill='%23151614'/%3E%3Cpath d='M1 18H17V19H1ZM16 1H17V19H16Z' fill='%238A8C86'/%3E%3Cpath d='M5 8H13L9 13Z' fill='%23121312'/%3E%3C/svg%3E") no-repeat right 3px center / 18px 20px,
+    var(--fu-screen);
+  color: var(--fu-lit); text-shadow: var(--fu-glow);
+  font-family: var(--mono); font-size: 13px; letter-spacing: 0.04em;
+  padding: 4px 27px 4px 8px; box-shadow: var(--fu-field);
+}
+[data-theme="fieldunit"] .topbar select option { background: #FFFFFF; color: #121312; text-shadow: none; }
+
+/* The top bar carries more than any other strip, and this look's tracked
+   capitals are wider than classic's sentence case: measured 159px wider in
+   total, which at 1280px pushed Game and Settings off the right edge where
+   nothing could reach them. So the bar's own controls are set tighter than
+   the rest of the look -- less tracking, less padding, a smaller mono. */
+[data-theme="fieldunit"] .topbar .btn { letter-spacing: 0.05em; padding: 5px 10px; }
+[data-theme="fieldunit"] .topbar .btn:active:not(:disabled) { padding: 6px 9px 4px 11px; }
+[data-theme="fieldunit"] .topbar .btn-accent { letter-spacing: 0.08em; }
+[data-theme="fieldunit"] .topbar .btn-icon { padding: 5px 8px; }
+[data-theme="fieldunit"] .topbar .btn-icon:active:not(:disabled) { padding: 6px 7px 4px 9px; }
+[data-theme="fieldunit"] .brand { padding-left: 8px; padding-right: 8px; }
+[data-theme="fieldunit"] .brand-name { letter-spacing: 0.08em; }
+[data-theme="fieldunit"] .topbar select { font-size: 12px; letter-spacing: 0; padding-right: 25px; }
+[data-theme="fieldunit"] .topbar .field-inline > span { letter-spacing: 0.06em; }
+[data-theme="fieldunit"] .view-switch .seg { letter-spacing: 0.06em; }
+/* The views are the concept's interlocked keys: tall keys, a lamp above the
+   legend, lit on the one pressed in. Counts and the Bots state lamp sit in
+   the key's top corner instead of beside the word. */
+[data-theme="fieldunit"] .view-switch .seg {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; width: 76px; height: 36px; padding: 0; font-size: 12px; line-height: 1;
+}
+[data-theme="fieldunit"] .view-switch .seg::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312, inset 0 1px 2px rgba(0,0,0,0.7);
+}
+[data-theme="fieldunit"] .view-switch .seg.is-on::before {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .view-switch .seg.is-on { padding: 1px 0 0 1px; }
+[data-theme="fieldunit"] .view-switch .tab-count {
+  position: absolute; top: 3px; right: 3px; margin: 0; padding: 0 3px;
+  font-size: 10px; line-height: 13px; letter-spacing: 0;
+}
+[data-theme="fieldunit"] .view-switch .view-dot { position: absolute; top: 4px; right: 5px; }
+
+/* The composed name's window as the concept's LCD strip: EDITING, the layer
+   an edit lands in, then the variant it shows, dimmer (renderHeader). */
+[data-theme="fieldunit"] #composedName { display: inline-flex; align-items: baseline; gap: 10px; }
+[data-theme="fieldunit"] #composedName .lcd-dim { color: #6FA51F; text-shadow: none; }
+[data-theme="fieldunit"] #composedName .lcd-layer,
+[data-theme="fieldunit"] #composedName .lcd-dim:first-child { text-transform: uppercase; }
+[data-theme="fieldunit"] #composedName .lcd-name { font-size: 11px; }
+[data-theme="fieldunit"] .topbar select:disabled { color: #4A6E1A; text-shadow: none; }
+
+/* ── interlocked buttons (segmented) ─────────────────────────────
+   Press one and the others pop back out: a tape deck's transport keys. */
+
+[data-theme="fieldunit"] .segmented {
+  background: #C3C4BF; border: none; box-shadow: var(--fu-field); padding: 3px; gap: 3px;
+}
+[data-theme="fieldunit"] .seg {
+  background: var(--bg); color: #121312; box-shadow: var(--fu-raised);
+  font-family: var(--fu-legend); font-weight: 600; font-size: 13px;
+  letter-spacing: 0.1em; text-transform: uppercase; transition: none;
+}
+[data-theme="fieldunit"] .seg:hover { color: #121312; background: #E2E3DF; }
+[data-theme="fieldunit"] .seg.is-on,
+[data-theme="fieldunit"] #btnModeCompare.is-on {
+  background: #CBCCC7; color: #121312; box-shadow: var(--fu-pressed); font-weight: 700;
+}
+/* The dot is a lamp: dark when out, green when its button is in. */
+[data-theme="fieldunit"] .seg-dot {
+  width: 8px; height: 8px; opacity: 1;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312;
+}
+[data-theme="fieldunit"] .seg.is-on .seg-dot {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .seg-count,
+[data-theme="fieldunit"] .seg.is-on .seg-count,
+[data-theme="fieldunit"] .tab-count {
+  background: var(--fu-screen); color: var(--fu-lit); text-shadow: var(--fu-glow);
+  font-family: var(--mono); font-weight: 400; box-shadow: var(--fu-thin);
+}
+
+/* ── sidebar: a white list box sunk into the chassis ──────────── */
+
+[data-theme="fieldunit"] .sidebar,
+[data-theme="fieldunit"] .rail { background: var(--bg); border-right: 1px solid #8A8C86; box-shadow: 1px 0 0 #FFFFFF; }
+[data-theme="fieldunit"] .sidebar-head,
+[data-theme="fieldunit"] .mode-bar { border-bottom: none; }
+[data-theme="fieldunit"] .weapon-tree {
+  margin: 0 9px; background: #FFFFFF; box-shadow: var(--fu-field); padding: 3px;
+}
+[data-theme="fieldunit"] .tree-group-head { color: #4C4F48; border-bottom: 1px solid #E1E2DE; }
+[data-theme="fieldunit"] .tree-group-head:hover { color: #121312; }
+[data-theme="fieldunit"] .tree-item { border-left: none; padding: 3px 8px 3px 16px; }
+[data-theme="fieldunit"] .tree-item:hover { background: #ECEDEA; }
+/* The selected row turns into a small screen. */
+[data-theme="fieldunit"] .tree-item.is-active {
+  background: #0B0C0B; color: var(--fu-lit); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .tree-item.is-edited .tree-item-name { color: #121312; font-weight: 600; }
+/* After the edited rule and one class heavier: an edited weapon that is also
+   selected is on the black screen, where ink would vanish. */
+[data-theme="fieldunit"] .tree-item.is-active .tree-item-name,
+[data-theme="fieldunit"] .tree-item.is-active.is-edited .tree-item-name { color: var(--fu-lit); }
+/* The name clips for its ellipsis, and clipped its own glow into a box: room
+   for the glow inside the clip, taken back by the margin so nothing moves. */
+[data-theme="fieldunit"] .tree-item.is-active .tree-item-name { padding: 8px 12px; margin: -8px -12px; }
+[data-theme="fieldunit"] .tree-item-badge {
+  background: none; font-family: var(--mono); font-size: 12px; color: #6E716A; padding: 0;
+}
+[data-theme="fieldunit"] .tree-item.is-active .tree-item-badge { color: #6FA51F; }
+[data-theme="fieldunit"] .sidebar.is-comparing { box-shadow: 1px 0 0 #FFFFFF, inset 3px 0 0 #121312; }
+[data-theme="fieldunit"] .sidebar-foot { border-top: none; font-family: var(--fu-legend); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+
+/* ── content head and tabs ───────────────────────────────────── */
+
+[data-theme="fieldunit"] .content-head { border-bottom: none; }
+[data-theme="fieldunit"] .title-block h1 {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 30px;
+  letter-spacing: 0.05em; text-transform: uppercase; line-height: 1.05;
+}
+/* Folder tabs: the open one stands taller and joins the panel below it. */
+[data-theme="fieldunit"] .tabs { gap: 0; align-items: flex-end; }
+[data-theme="fieldunit"] .tab {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 13px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #3A3D38;
+  background: #CFD0CB; border: none; padding: 5px 14px;
+  box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px 0 0 #151614, inset -2px 0 0 #8A8C86;
+}
+[data-theme="fieldunit"] .tab:hover { color: #121312; }
+[data-theme="fieldunit"] .tab.is-active {
+  background: var(--bg); color: #121312; padding: 7px 18px 8px; margin-bottom: -1px;
+  box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px 0 0 #151614, inset 2px 2px 0 #E9EAE6, inset -2px 0 0 #8A8C86;
+  position: relative; z-index: 2;
+}
+[data-theme="fieldunit"] .panes { border-top: 1px solid #FFFFFF; box-shadow: 0 -1px 0 #8A8C86; }
+/* All fields: a bat toggle with its legend, lettered like the tabs beside it. */
+[data-theme="fieldunit"] .fields-toggle {
+  margin-bottom: 10px; font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .fields-toggle-note { color: #5A5D56; letter-spacing: 0.06em; }
+
+/* ── attachment bar: a bank of preset keys ───────────────────── */
+
+[data-theme="fieldunit"] .attachbar {
+  background: var(--bg); border-bottom: 1px solid #8A8C86; box-shadow: 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .attachbar-prof { border-top: none; }
+[data-theme="fieldunit"] .chip {
+  background: var(--bg); color: #121312; border: none; box-shadow: var(--fu-raised);
+  font-family: var(--fu-legend); font-weight: 600; font-size: 13px;
+  letter-spacing: 0.06em; text-transform: uppercase; padding: 4px 11px; transition: none;
+}
+[data-theme="fieldunit"] .chip:hover { background: #E2E3DF; color: #121312; border: none; }
+[data-theme="fieldunit"] .chip.is-on,
+[data-theme="fieldunit"] .chip.is-prof.is-on {
+  background: #C9CAC5; color: #121312; box-shadow: var(--fu-pressed); padding: 5px 10px 3px 12px;
+}
+/* Each key wears a lamp above it: out, or lit green while it is in. Drawn
+   from the key itself (::before), so the bar keeps its markup; the bank gets
+   the headroom for it. */
+[data-theme="fieldunit"] .attachbar .chips { row-gap: 16px; padding-top: 11px; }
+[data-theme="fieldunit"] .attachbar .chip { position: relative; }
+[data-theme="fieldunit"] .attachbar .chip::before {
+  content: ""; position: absolute; left: 50%; top: -11px; width: 7px; height: 7px; margin-left: -3.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312;
+}
+[data-theme="fieldunit"] .attachbar .chip.is-on::before {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+/* A key this gun cannot take with the ones already in: 98's engraved legend,
+   and its lamp gone dark grey, not a faded key. */
+[data-theme="fieldunit"] .chip.is-disabled { opacity: 1; color: #8A8C86; text-shadow: 1px 1px 0 #FFFFFF; }
+[data-theme="fieldunit"] .attachbar .chip.is-disabled::before { background: #B4B5B0; box-shadow: 0 0 0 1px #8A8C86; }
+/* How many fields that layer changes: a tiny readout set into the key. */
+[data-theme="fieldunit"] .chip-count,
+[data-theme="fieldunit"] .chip.is-on .chip-count {
+  margin-left: 6px; padding: 0 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0;
+  background: var(--fu-screen); color: var(--fu-lit); box-shadow: var(--fu-thin);
+  text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .chip.is-disabled .chip-count { background: #8A8C86; color: #DADBD6; text-shadow: none; }
+[data-theme="fieldunit"] .chip-flag { font-family: var(--mono); letter-spacing: 0; text-transform: none; opacity: 1; color: #3A3D38; }
+[data-theme="fieldunit"] .hint { background: #121312; color: #FFFFFF; }
+/* The variant being shown, as an LED window: what the keys add up to. */
+[data-theme="fieldunit"] #composedName {
+  position: relative; padding: 3px 10px; font-family: var(--mono); font-size: 13px; letter-spacing: 0.04em;
+  background: var(--fu-screen); color: var(--fu-lit); box-shadow: var(--fu-field);
+  text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] #composedName:empty { display: none; }
+[data-theme="fieldunit"] #composedName::after {
+  content: ""; position: absolute; left: 2px; top: 2px; right: 2px; bottom: 2px;
+  pointer-events: none; background: var(--fu-scan);
+}
+
+/* ── stat editor ───────────────────────────────────────────────
+   Groups are Windows 98 group boxes; every value is a display window. */
+
+[data-theme="fieldunit"] .stat-group {
+  background: var(--bg); border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+}
+[data-theme="fieldunit"] .stat-group > summary {
+  background: var(--bg); border-bottom: 1px solid #C3C4BF;
+  font-family: var(--fu-legend); font-weight: 700; font-size: 14px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .stat-group > summary::before,
+[data-theme="fieldunit"] .stat-sub > summary::before { color: #121312; }
+[data-theme="fieldunit"] .stat-group-count { font-family: var(--mono); color: #4C4F48; letter-spacing: 0; text-transform: none; }
+[data-theme="fieldunit"] .stat-sub { border-bottom: 1px solid #C3C4BF; }
+[data-theme="fieldunit"] .stat-sub > summary { background: #D0D1CC; color: #121312; }
+[data-theme="fieldunit"] .stat-sub[open] > summary { border-bottom: 1px solid #C3C4BF; }
+[data-theme="fieldunit"] .stat-sub-note { font-family: var(--sans); font-weight: 400; color: #3A3D38; }
+/* Group notes are printed inserts: prose on paper, never on metal. */
+[data-theme="fieldunit"] .stat-group-note {
+  background: var(--fu-paper); color: #1A1A17; border-bottom: none;
+  margin: 8px 12px; box-shadow: 2px 2px 0 rgba(21,22,20,0.28);
+}
+[data-theme="fieldunit"] .stat-group-note b { color: #121312; }
+[data-theme="fieldunit"] .stat-row { border-bottom: 1px solid #CDCEC9; }
+[data-theme="fieldunit"] .stat-row:hover { background: #E4E5E1; }
+/* Changed from stock: a dark phosphor edge, the metal-side twin of the green
+   arc a knob shows. */
+/* The row's lamp says it now (paintRowLamp), so no edge as well. */
+[data-theme="fieldunit"] .stat-row.is-changed { box-shadow: none; }
+/* Each row's change lamp, by the concept's rule: amber = unsaved, green = off
+   its reference and saved, out = at it. */
+/* The label becomes two columns so the lamp sits beside the name, level with
+   its first line, outside the name's clipping box. */
+[data-theme="fieldunit"] .stat-label:has(> .row-lamp) {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; row-gap: 1px;
+}
+[data-theme="fieldunit"] .stat-label > .stat-name,
+[data-theme="fieldunit"] .stat-label > .stat-help { grid-column: 2; }
+[data-theme="fieldunit"] .row-lamp {
+  grid-column: 1; grid-row: 1; justify-self: start;
+  display: inline-block; width: 7px; height: 7px; margin: 0 0 0 1px;
+  border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312, inset 0 1px 2px rgba(0,0,0,0.7);
+}
+[data-theme="fieldunit"] .row-lamp.is-moved {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .row-lamp.is-unsaved,
+[data-theme="fieldunit"] .knob.is-unsaved .knob-lamp {
+  background: var(--fu-lamp-amber);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-amber);
+}
+[data-theme="fieldunit"] .stat-help { color: #3A3D38; }
+[data-theme="fieldunit"] .stat-units { color: #4C4F48; font-family: var(--mono); }
+
+/* The readout: a black LED window with a green value in it. "input." in the
+   selector on purpose: without it the general input[type=number] rule above
+   weighs more, and every box stayed white with black digits. */
+[data-theme="fieldunit"] input.stat-input {
+  background: var(--fu-screen); color: var(--fu-lit); caret-color: var(--fu-phosphor);
+  text-shadow: var(--fu-glow);
+  font-family: var(--mono); font-size: 15px; padding: 3px 8px;
+  background-image: var(--fu-scan);
+}
+[data-theme="fieldunit"] input.stat-input { box-shadow: var(--fu-field); border: none; }
+[data-theme="fieldunit"] input.stat-input.is-delta { box-shadow: var(--fu-field), inset 0 0 0 3px #3F6410; }
+[data-theme="fieldunit"] input.stat-input:focus-visible { outline: 1px dotted #121312; outline-offset: 2px; }
+[data-theme="fieldunit"] input.stat-input::-webkit-inner-spin-button { opacity: 0.35; }
+
+/* Sliders become fader tracks: a black groove, a raised grey cap. */
+[data-theme="fieldunit"] input[type=range] {
+  -webkit-appearance: none; appearance: none; background: transparent; height: 22px; accent-color: auto;
+}
+[data-theme="fieldunit"] input[type=range]::-webkit-slider-runnable-track {
+  height: 6px; background: #121312; box-shadow: inset 1px 1px 0 #000000, 0 1px 0 #FFFFFF;
+}
+/* The cap has ribs: three grooves across it, each a dark line with a light
+   one under it, as on the concept's fader caps. */
+[data-theme="fieldunit"] {
+  --fu-ribs:
+    linear-gradient(#55584F, #55584F) center calc(50% - 4px) / 8px 1px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) center calc(50% - 3px) / 8px 1px no-repeat,
+    linear-gradient(#55584F, #55584F) center calc(50% + 0px) / 8px 1px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) center calc(50% + 1px) / 8px 1px no-repeat,
+    linear-gradient(#55584F, #55584F) center calc(50% + 4px) / 8px 1px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) center calc(50% + 5px) / 8px 1px no-repeat,
+    #CFD0CB;
+}
+[data-theme="fieldunit"] input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 22px; margin-top: -8px; background: var(--fu-ribs); border: none; cursor: ew-resize;
+  box-shadow: var(--fu-raised);
+}
+[data-theme="fieldunit"] input[type=range]::-moz-range-track {
+  height: 6px; background: #121312; box-shadow: inset 1px 1px 0 #000000, 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] input[type=range]::-moz-range-thumb {
+  width: 14px; height: 22px; background: var(--fu-ribs); border: none; border-radius: 0; box-shadow: var(--fu-raised);
+}
+[data-theme="fieldunit"] .stat-bound { color: #4C4F48; }
+
+/* Faders (statRow builds .fader in this look only). The input's own track goes
+   transparent and a groove is drawn underneath instead, because a lit stretch
+   has to sit on the groove and under the thumb, and a range input paints its
+   track and thumb as one. Positions arrive as fractions (--fa, --fb, --fr) and
+   land where the thumb's centre does: half its 14px in from either end. */
+[data-theme="fieldunit"] .fader { position: relative; min-width: 0; height: 22px; }
+[data-theme="fieldunit"] .fader > input[type=range] { position: relative; z-index: 1; display: block; width: 100%; margin: 0; }
+[data-theme="fieldunit"] .fader > input[type=range]::-webkit-slider-runnable-track { background: transparent; box-shadow: none; }
+[data-theme="fieldunit"] .fader > input[type=range]::-moz-range-track { background: transparent; box-shadow: none; }
+[data-theme="fieldunit"] .fader-groove {
+  position: absolute; left: 0; right: 0; top: 8px; height: 6px;
+  background: #121312; box-shadow: inset 1px 1px 0 #000000, 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .fader-lit {
+  position: absolute; top: 9px; height: 4px;
+  left: calc(7px + var(--fa, 0) * (100% - 14px));
+  width: calc((var(--fb, 0) - var(--fa, 0)) * (100% - 14px));
+  background: linear-gradient(#9FE22E, var(--fu-lit) 40%, var(--fu-lit) 60%, #9FE22E); box-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .fader-ref {
+  position: absolute; top: 2px; width: 2px; height: 18px;
+  left: calc(6px + var(--fr, 0) * (100% - 14px));
+  background: #55584F;
+}
+
+/* Where a value comes from: stamped labels, readable on metal. */
+[data-theme="fieldunit"] .origin-chip { box-shadow: var(--fu-thin); border: none; }
+[data-theme="fieldunit"] .origin-base { background: #E9EAE6; color: #3A3D38; }
+[data-theme="fieldunit"] .origin-add  { background: #DDEBD0; color: #2F5A0E; }
+[data-theme="fieldunit"] .origin-mul  { background: #E4DCEF; color: #4A2F6E; }
+[data-theme="fieldunit"] .origin-set  { background: #D6E3EF; color: #1F4466; }
+[data-theme="fieldunit"] .origin-over { background: #F1E3C8; color: #6E4A10; }
+[data-theme="fieldunit"] .cmp-chip { background: var(--fu-screen); box-shadow: var(--fu-thin); border-color: transparent; }
+[data-theme="fieldunit"] .stat-reset { color: #4C4F48; }
+[data-theme="fieldunit"] .stat-reset:hover { color: #9C1F16; background: #E6E7E3; }
+[data-theme="fieldunit"] .op-toggle { border: none; box-shadow: var(--fu-field); }
+[data-theme="fieldunit"] .op-toggle button { background: #FFFFFF; color: #4C4F48; font-family: var(--mono); }
+[data-theme="fieldunit"] .op-toggle button.is-on { background: #121312; color: var(--fu-phosphor); }
+
+/* ── the front panel: knobs and a tape note ─────────────────────
+   Built by app.js only in this look (frontPanel), so nothing here has a
+   classic counterpart to protect. */
+
+/* A drawer of its own: the heading folds it away and says, even folded, how
+   many of the headline stats have moved off their reference. */
+[data-theme="fieldunit"] .front-panel > summary {
+  display: flex; align-items: baseline; gap: 10px; padding: 0 0 6px;
+  cursor: pointer; user-select: none; list-style: none;
+  font-family: var(--fu-legend); font-weight: 700; font-size: 14px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .front-panel > summary::-webkit-details-marker { display: none; }
+[data-theme="fieldunit"] .front-panel > summary::before { content: "\25BE"; font-size: 10px; }
+[data-theme="fieldunit"] .front-panel:not([open]) > summary::before { content: "\25B8"; }
+[data-theme="fieldunit"] .front-panel-count {
+  font-family: var(--mono); font-weight: 400; font-size: 12px;
+  letter-spacing: 0; text-transform: none; color: #4C4F48;
+}
+[data-theme="fieldunit"] .front-body { display: flex; flex-direction: column; gap: 8px; container: front / inline-size; }
+/* The knobs, and beside them the model scope where the game has models. */
+[data-theme="fieldunit"] .front-row { display: flex; gap: 12px; align-items: stretch; }
+[data-theme="fieldunit"] .front-row > .knob-bank { flex: 1 1 auto; min-width: 0; }
+/* Four etched group boxes that wrap as whole groups on a narrow window. */
+[data-theme="fieldunit"] .knob-bank { display: flex; flex-wrap: wrap; gap: 8px; }
+[data-theme="fieldunit"] .knob-group {
+  margin: 0; min-width: 0; padding: 2px 4px 8px; flex: 1 1 auto;
+  border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+  display: flex; justify-content: space-around; gap: 2px;
+}
+/* The Accuracy group carries the stance switch on a line under its knobs. */
+[data-theme="fieldunit"] .knob-group.has-switch { flex-wrap: wrap; }
+[data-theme="fieldunit"] .knob-group > .stance-switch { flex: 1 0 100%; justify-content: center; margin: 6px 0 0; }
+/* It must never size its group. With its note it was 599px wide, which
+   stretched Accuracy (and Rate & ammo, sharing its column) from 290 to
+   609px and squeezed the model scope to a strip. So no note here -- the
+   drawer's copy has it, and the knobs' sub-lines show what it does -- and
+   contained, so whatever it says wraps inside the group's own width. */
+[data-theme="fieldunit"] .knob-group > .stance-switch { contain: inline-size; flex-wrap: wrap; }
+[data-theme="fieldunit"] .knob-group > .stance-switch .stance-switch-note { display: none; }
+/* Lettered like the panel's legends; the note in plain case beside it. */
+[data-theme="fieldunit"] .stance-switch {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .stance-switch-note { text-transform: none; letter-spacing: 0.04em; color: #5A5D56; }
+/* Its knobs' sub-lines are two lines tall (stanceSub), all of them, so the
+   stock marks under them stay level. */
+[data-theme="fieldunit"] .knob-group.has-switch .knob-sub {
+  white-space: pre-line; text-align: center; line-height: 1.3; min-height: 2.6em;
+}
+[data-theme="fieldunit"] .knob-group > legend {
+  padding: 0 5px; font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .knob { width: 92px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+[data-theme="fieldunit"] .knob-head { height: 16px; display: flex; align-items: center; gap: 5px; }
+[data-theme="fieldunit"] .knob-head label {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.08em; text-transform: uppercase; color: #121312; cursor: pointer;
+}
+/* The lamp is out at the reference value and lit once the knob has moved off it. */
+[data-theme="fieldunit"] .knob-lamp {
+  width: 7px; height: 7px; flex: none; border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312;
+}
+[data-theme="fieldunit"] .knob.is-changed .knob-lamp {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .knob-dial { width: 80px; height: 80px; cursor: ns-resize; touch-action: none; }
+[data-theme="fieldunit"] .knob-dial:focus-visible { outline: 1px dotted #121312; outline-offset: 0; }
+[data-theme="fieldunit"] .knob-dial svg { display: block; width: 80px; height: 80px; }
+[data-theme="fieldunit"] .knob-ticks { fill: none; stroke: #121312; stroke-width: 1.3px; }
+/* The dark channel the arc runs in, so the green reads as lit, not painted. */
+[data-theme="fieldunit"] .knob-track { fill: none; stroke: #0B0D0A; stroke-width: 6px; }
+[data-theme="fieldunit"] .knob-arc {
+  fill: none; stroke: var(--fu-lit); stroke-width: 2.4px;
+  filter: drop-shadow(0 0 1px #9FE22E) drop-shadow(0 0 3px rgba(159,226,46,0.9)) drop-shadow(0 0 8px rgba(159,226,46,0.45));
+}
+[data-theme="fieldunit"] .knob-refmark { fill: none; stroke: #8A8C86; stroke-width: 2px; }
+[data-theme="fieldunit"] .knob-body { fill: #2B2D2A; stroke: #0B0C0B; stroke-width: 1px; }
+[data-theme="fieldunit"] .knob-knurl { fill: none; stroke: #121312; stroke-width: 1.3px; }
+[data-theme="fieldunit"] .knob-cap { fill: #3C3F3A; stroke: #62655E; stroke-width: 1px; }
+[data-theme="fieldunit"] .knob-gloss { fill: none; stroke: rgba(255,255,255,0.2); stroke-width: 2px; }
+[data-theme="fieldunit"] .knob-pointer { stroke: #F4F5F0; stroke-width: 3px; }
+[data-theme="fieldunit"] .knob-window {
+  position: relative; width: 88px; height: 24px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 3px; padding: 0 5px;
+  background: var(--fu-screen); box-shadow: var(--fu-field);
+}
+[data-theme="fieldunit"] .knob-window::after {
+  content: ""; position: absolute; left: 2px; top: 2px; right: 2px; bottom: 2px;
+  pointer-events: none; background: var(--fu-scan);
+}
+[data-theme="fieldunit"] .knob-delta { flex: none; font-family: var(--mono); font-size: 10px; color: #6FA51F; }
+[data-theme="fieldunit"] input.knob-readout {
+  flex: 1; width: 100%; min-width: 0; border: none; padding: 0; background: transparent; box-shadow: none;
+  text-align: right; font-family: var(--mono); font-size: 14px;
+  color: var(--fu-lit); caret-color: var(--fu-phosphor); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] input.knob-readout:focus-visible { outline: none; }
+[data-theme="fieldunit"] .knob-window:focus-within { outline: 1px dotted #121312; outline-offset: 2px; }
+[data-theme="fieldunit"] .knob-sub { font-family: var(--mono); font-size: 11px; color: #3A3D38; }
+[data-theme="fieldunit"] .knob-ref {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 11px;
+  letter-spacing: 0.06em; text-transform: uppercase; color: #4C4F48;
+}
+
+/* Masking tape with a note in marker: the look's tips and hover help (a
+   knob's note, with its live numbers, is its hover help). Torn ends, a slight
+   tilt, the paper's grain. */
+[data-theme="fieldunit"] .tape-note {
+  align-self: flex-start; max-width: 640px; margin: 0 0 4px 14px;
+  padding: 9px 30px 10px 28px;
+  background-color: rgba(233,223,192,0.96);
+  background-image: repeating-linear-gradient(97deg, rgba(90,70,30,0.035) 0px, rgba(90,70,30,0.035) 1px, rgba(0,0,0,0) 1px, rgba(0,0,0,0) 5px);
+  box-shadow: 0 1px 3px rgba(21,22,20,0.3);
+  transform: rotate(-0.8deg);
+  clip-path: polygon(0% 10%, 1.3% 0%, 98.4% 4%, 100% 16%, 99% 31%, 100% 49%, 98.9% 67%, 100% 85%, 98.7% 100%, 1.5% 96%, 0% 86%, 1% 70%, 0% 53%, 1.2% 36%, 0% 22%);
+}
+[data-theme="fieldunit"] .tape-note p {
+  margin: 0; font-family: 'Permanent Marker', 'Segoe Print', cursive; font-size: 15px;
+  line-height: 1.35; letter-spacing: 0.01em; color: #18181A;
+}
+
+/* The changes receipt (headerReceipt in app.js): a paper stub beside the
+   gun's name that unfolds into the printout underneath it. */
+[data-theme="fieldunit"] .title-block { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 14px; }
+[data-theme="fieldunit"] .title-block > p { grid-column: 1 / -1; }
+[data-theme="fieldunit"] .fu-receipt { display: block; position: relative; justify-self: start; }
+[data-theme="fieldunit"] .fu-receipt[hidden] { display: none; }
+[data-theme="fieldunit"] .fu-receipt-stub {
+  display: flex; align-items: center; gap: 7px; padding: 4px 10px 5px; cursor: pointer;
+  border: none; border-bottom: 2px dashed #B9BAB4; background: #F6F4ED;
+  box-shadow: 2px 2px 0 rgba(21,22,20,0.3);
+  font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em; color: #1A1A17;
+}
+[data-theme="fieldunit"] .fu-receipt-stub:hover { background: #FFFFFF; }
+[data-theme="fieldunit"] .fu-receipt-stub:focus-visible { outline: 1px dotted #121312; outline-offset: 2px; }
+[data-theme="fieldunit"] .fu-receipt.is-open .fu-receipt-caret { transform: rotate(180deg); }
+[data-theme="fieldunit"] .fu-receipt-paper {
+  position: absolute; left: 0; top: calc(100% + 4px); z-index: 40;
+  max-height: min(60vh, 520px); overflow: auto;
+}
+[data-theme="fieldunit"] .fu-ledger {
+  width: 380px; max-width: calc(100vw - 32px); box-sizing: border-box;
+  padding: 8px 12px 10px; background: #F6F4ED; border-top: 2px dashed #B9BAB4;
+  box-shadow: 2px 2px 0 rgba(21,22,20,0.3);
+  font-family: var(--mono); font-size: 12px; color: #1A1A17;
+}
+[data-theme="fieldunit"] .fu-ledger-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; letter-spacing: 0.06em; }
+[data-theme="fieldunit"] .fu-ledger-row { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-bottom: 1px dotted #C9C6BA; }
+[data-theme="fieldunit"] .fu-ledger-row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-theme="fieldunit"] .fu-ledger-row > span:last-child { flex: none; }
+[data-theme="fieldunit"] .fu-ledger-more { padding-top: 4px; color: #3A3D38; }
+[data-theme="fieldunit"] .fu-ledger-empty { font-family: var(--sans); font-size: 12.5px; color: #3A3D38; }
+
+/* ── the status bar ──────────────────────────────────────────────
+   Built by paintStatusBar in app.js, this look only. Every view gives up its
+   26px, and the toasts rise above it. */
+[data-theme="fieldunit"] .layout,
+[data-theme="fieldunit"] .view-changes,
+[data-theme="fieldunit"] .view-bots { height: calc(100% - 46px - 26px - var(--frame-h)); }
+/* In the own window the bar sits inside the window's border, not over it. */
+[data-theme="fieldunit"][data-host="window"] .fu-status { left: 3px; right: 3px; bottom: 3px; }
+[data-theme="fieldunit"][data-host="window"][data-maximized="1"] .fu-status { left: 0; right: 0; bottom: 0; }
+[data-theme="fieldunit"] .toasts { bottom: 38px; }
+[data-theme="fieldunit"] .fu-status {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 26px; box-sizing: border-box; z-index: 50;
+  display: flex; gap: 3px; padding: 2px 3px;
+  background: var(--bg); border-top: 1px solid #FFFFFF; box-shadow: 0 -1px 0 #8A8C86;
+  font-size: 12px; color: #121312;
+}
+[data-theme="fieldunit"] .fu-status > span {
+  display: flex; align-items: center; gap: 6px; padding: 0 9px; min-width: 0;
+  box-shadow: var(--fu-thin); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+[data-theme="fieldunit"] .fu-status > span:empty { display: none; }
+/* Each segment clips for its ellipsis, so a lamp in it takes a halo that ends
+   inside the segment instead of the full one, which it would box in. */
+[data-theme="fieldunit"] .fu-status .fu-lamp.is-ok { box-shadow: 0 0 0 1px #121312, 0 0 3px 1px rgba(226,255,182,0.95), 0 0 6px 2px rgba(159,226,46,0.55); }
+[data-theme="fieldunit"] .fu-status .fu-lamp.is-warn { box-shadow: 0 0 0 1px #121312, 0 0 3px 1px rgba(255,236,196,0.95), 0 0 6px 2px rgba(255,178,63,0.55); }
+[data-theme="fieldunit"] .fu-status .fu-lamp.is-bad { box-shadow: 0 0 0 1px #121312, 0 0 3px 1px rgba(255,214,206,0.95), 0 0 6px 2px rgba(229,55,43,0.55); }
+[data-theme="fieldunit"] .fu-status .fu-status-note { flex: 1 1 auto; color: #3A3D38; }
+[data-theme="fieldunit"] .fu-lamp {
+  width: 8px; height: 8px; flex: none; border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%); box-shadow: 0 0 0 1px #121312;
+}
+[data-theme="fieldunit"] .fu-lamp.is-ok {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .fu-lamp.is-warn {
+  background: var(--fu-lamp-amber);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-amber);
+}
+[data-theme="fieldunit"] .fu-lamp.is-bad {
+  background: var(--fu-lamp-red);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-red);
+}
+
+/* ── notices: printed tags ───────────────────────────────────────
+   Prose, so paper. The border carries the kind; the text stays ink. */
+
+[data-theme="fieldunit"] .notice {
+  background: var(--fu-paper); color: #1A1A17; border: 1px solid #8A8C86;
+  box-shadow: 2px 2px 0 rgba(21,22,20,0.25);
+}
+[data-theme="fieldunit"] .notice-warn { border-color: #B8741A; }
+[data-theme="fieldunit"] .notice-info { border-color: #6E716A; }
+[data-theme="fieldunit"] .notice-bad  { border-color: #B8241A; }
+[data-theme="fieldunit"] .banner { background: var(--fu-paper); color: #1A1A17; border-bottom: 1px solid #B8741A; }
+[data-theme="fieldunit"] .banner.is-error { background: #F6E4E1; color: #5A120C; border-bottom-color: #B8241A; }
+/* A warning banner set inside a page (the lobby simulation's) has a full
+   border in classic, in a dark brown that only a colour sweep found here. */
+[data-theme="fieldunit"] .banner-warn { border: 1px solid #B8741A; }
+
+/* ── charts: every chart is a scope ─────────────────────────────
+   A black screen in a bezel, the grid and labels in phosphor (charts.js reads
+   --chart-* above), scanlines laid over the glass. */
+
+[data-theme="fieldunit"] .chart-card {
+  /* Anything app.css prints inside a scope in the page's ink colours (the
+     recoil readout, the notes) is on black here, so the card redefines them. */
+  --text: #9FE22E; --text-dim: #7DB82A; --text-faint: #6FA51F;
+  --line: #1B3510; --line-soft: #12240B; --bg-inset: #050805; --bg-hover: #0E1A08;
+  position: relative; background: #050805; border: none;
+  box-shadow: inset 0 0 0 6px #121312, inset 0 0 26px 8px rgba(0,0,0,0.9);
+  padding: 12px 14px 14px;
+}
+/* The glass: scanlines, a soft reflection top left, the tube's dark edge, and
+   rounded corners cut by painting the bezel back over the screen's. */
+[data-theme="fieldunit"] .chart-card::after {
+  content: ""; position: absolute; left: 6px; top: 6px; right: 6px; bottom: 6px;
+  pointer-events: none; border-radius: 14px !important;
+  background:
+    radial-gradient(ellipse 70% 55% at 28% 16%, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 70%),
+    var(--fu-scan);
+  box-shadow: 0 0 0 6px #121312, inset 0 0 24px 4px rgba(0,0,0,0.75);
+}
+/* Series swatches sit on the chassis, where lime on grey needs an edge. */
+[data-theme="fieldunit"] .legend-key { box-shadow: 0 0 0 1px #121312; }
+
+/* The bloom scope's paper meter (built by fuGauge in app.js, this look only). */
+[data-theme="fieldunit"] .chart-card.has-gauge {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center;
+}
+[data-theme="fieldunit"] .chart-card.has-gauge > figcaption { grid-column: 1 / -1; }
+/* Beside the stat rows the card grows with its column: the scope takes the
+   new height and the meter stays centred beside it. */
+[data-theme="fieldunit"] .stat-charts .chart-card.has-gauge { grid-template-rows: auto minmax(0, 1fr); }
+/* A drawer's readout as the concept draws it: an etched group box, its legend
+   set into the top edge like the front panel's knob groups. The legend is
+   outside the box that scrolls, so it stays put. */
+[data-theme="fieldunit"] .stat-charts {
+  margin-top: 16px; padding: 12px 8px 6px;
+  border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+}
+[data-theme="fieldunit"] .stat-charts::before {
+  content: "Readout"; position: absolute; top: -9px; left: 8px; padding: 0 5px;
+  background: var(--bg); line-height: 16px;
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .stat-charts .chart-card.has-gauge > .chart-fill { align-self: stretch; }
+/* The bloom card carries its meter as well as its scope, so it takes three
+   parts of the width to the crosshair's two, in a stat drawer's pair and in
+   the Graphs tab's spread section. The pair still stacks when it is narrow,
+   and the tab keeps its single column below 1200px. */
+[data-theme="fieldunit"] .chart-pair:has(.has-gauge) { display: flex; flex-wrap: wrap; }
+[data-theme="fieldunit"] .chart-pair:has(.has-gauge) > .chart-card { flex: 2 1 230px; min-width: 0; }
+[data-theme="fieldunit"] .chart-pair:has(.has-gauge) > .chart-card.has-gauge { flex: 3 1 400px; }
+@media (min-width: 1201px) {
+  [data-theme="fieldunit"] #secSpread .chart-grid:has(.has-gauge) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+[data-theme="fieldunit"] .fu-gauge {
+  position: relative; z-index: 2; padding: 6px;
+  background: #121312; box-shadow: inset 1px 1px 0 #4A4D47, inset -1px -1px 0 #000000;
+}
+[data-theme="fieldunit"] .fu-gauge svg { display: block; }
+[data-theme="fieldunit"] .fu-gauge-face { fill: #EFE8CF; }
+[data-theme="fieldunit"] .fu-gauge-arc { fill: none; stroke: #1A1A17; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-gauge-major { fill: none; stroke: #1A1A17; stroke-width: 1.4px; }
+[data-theme="fieldunit"] .fu-gauge-minor { fill: none; stroke: #1A1A17; stroke-width: 0.8px; }
+[data-theme="fieldunit"] .fu-gauge-rest { fill: none; stroke: #1A1A17; stroke-width: 3px; }
+[data-theme="fieldunit"] .fu-gauge-peak { fill: none; stroke: #B8241A; stroke-width: 3px; }
+[data-theme="fieldunit"] .fu-gauge-num { font-family: var(--mono); font-size: 9px; fill: #1A1A17; text-anchor: middle; }
+[data-theme="fieldunit"] .fu-gauge-unit {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 11px; letter-spacing: 0.1em;
+  fill: #1A1A17; text-anchor: middle;
+}
+[data-theme="fieldunit"] .fu-gauge-who { font-family: var(--mono); font-size: 8.5px; fill: #3A3D38; }
+[data-theme="fieldunit"] .fu-gauge-lo { font-family: var(--mono); font-size: 8.5px; fill: #1A1A17; }
+[data-theme="fieldunit"] .fu-gauge-hi { font-family: var(--mono); font-size: 8.5px; fill: #9C1F16; text-anchor: end; }
+[data-theme="fieldunit"] .fu-gauge-needle { stroke: #121312; stroke-width: 1.6px; }
+[data-theme="fieldunit"] .fu-gauge-pivot { fill: #1A1A17; }
+[data-theme="fieldunit"] .chart-card figcaption {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 13px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #9FE22E;
+}
+[data-theme="fieldunit"] .chart-card .cap-note { color: #6FA51F; font-family: var(--mono); letter-spacing: 0; text-transform: none; }
+[data-theme="fieldunit"] .chart-card .btn-ghost { color: #9FE22E; }
+[data-theme="fieldunit"] .chart-card .btn-ghost:hover:not(:disabled) { background: #1B3510; box-shadow: none; color: #D9FF8A; }
+[data-theme="fieldunit"] .chart-readout { color: var(--fu-lit); font-family: var(--mono); text-shadow: var(--fu-glow); }
+
+/* The model scope: the open weapon traced from its game model, in the front
+   panel's knob row (buildScope and frontPanel in app.js, modelscope.js). A
+   chart-card, so the bezel, the glass and the CRT bend are the other scopes'.
+   Drag turns the gun; it sways back on its own. It takes the row's height and
+   never sets it: the canvas is sized from 0 and grown, so its drawing buffer,
+   resized to fit it every frame, has no way into the height of its own row. */
+[data-theme="fieldunit"] .fu-modelscope {
+  flex: 3 1 420px; min-width: 0; max-width: 900px; margin: 0;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 10px 14px 12px;
+}
+[data-theme="fieldunit"] .fu-modelscope figcaption {
+  display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden;
+}
+[data-theme="fieldunit"] .fu-modelscope-note { overflow: hidden; text-overflow: ellipsis; }
+[data-theme="fieldunit"] .fu-modelscope-hint {
+  margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px;
+  letter-spacing: 0.04em; text-transform: none; color: #4A6E1A;
+}
+[data-theme="fieldunit"] .fu-modelscope:has(.model-msg:not([hidden])) .fu-modelscope-hint { display: none; }
+[data-theme="fieldunit"] .fu-modelscope canvas {
+  display: block; flex: 1 1 0; height: 0; min-height: 0; width: 100%; cursor: grab;
+}
+[data-theme="fieldunit"] .fu-modelscope canvas:active { cursor: grabbing; }
+/* Too narrow for one row of knobs and a scope: the groups go two by two and
+   the scope takes the full height beside them. */
+@container front (max-width: 1640px) {
+  [data-theme="fieldunit"] .front-row:has(> .fu-modelscope) > .knob-bank {
+    flex: none; display: grid; grid-template-columns: auto auto;
+  }
+  [data-theme="fieldunit"] .fu-modelscope { max-width: none; }
+}
+/* Too narrow for that too: the knobs wrap as they always did and the scope
+   runs under them. */
+@container front (max-width: 1080px) {
+  [data-theme="fieldunit"] .front-row { flex-direction: column; }
+  [data-theme="fieldunit"] .front-row:has(> .fu-modelscope) > .knob-bank { display: flex; }
+  [data-theme="fieldunit"] .fu-modelscope { flex: none; height: 188px; }
+}
+[data-theme="fieldunit"] .model-msg {
+  position: absolute; left: 14px; right: 14px; top: 30px; bottom: 12px; z-index: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  pointer-events: none; text-align: center;
+}
+[data-theme="fieldunit"] .model-msg[hidden] { display: none; }
+[data-theme="fieldunit"] .model-msg-main {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 14px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--fu-lit); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .model-msg-sub { font-family: var(--mono); font-size: 11px; color: #6FA51F; }
+
+[data-theme="fieldunit"] .graph-bar { background: var(--bg); }
+[data-theme="fieldunit"] .graph-jump .jump {
+  background: var(--bg); border: none; box-shadow: var(--fu-raised); color: #121312;
+  font-family: var(--fu-legend); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .graph-section-head {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 16px;
+  letter-spacing: 0.12em; text-transform: uppercase; border-bottom: 1px solid #8A8C86;
+  box-shadow: 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .graph-section-note { font-family: var(--sans); letter-spacing: 0; text-transform: none; color: #3A3D38; }
+[data-theme="fieldunit"] .chart-controls {
+  background: var(--bg); border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+}
+[data-theme="fieldunit"] .chart-controls .val {
+  background: var(--fu-screen); color: var(--fu-lit); text-shadow: var(--fu-glow);
+  padding: 1px 6px; box-shadow: var(--fu-thin);
+}
+[data-theme="fieldunit"] .chart-legend { background: var(--bg); }
+[data-theme="fieldunit"] .legend-entry { background: var(--bg); border: none; box-shadow: var(--fu-raised); }
+
+/* ── dialogs: 98 windows ─────────────────────────────────────────
+   The heading becomes the title bar: 98's gradient, in greyscale. */
+
+[data-theme="fieldunit"] .dlg {
+  background: var(--bg); color: #121312; border: none;
+  box-shadow: var(--fu-raised), 6px 6px 0 rgba(21,22,20,0.45);
+}
+[data-theme="fieldunit"] .dlg h2 {
+  margin: -18px -20px 14px; padding: 5px 10px;
+  background-color: #0B0C0B;
+  background-image: linear-gradient(90deg, #0B0C0B 0%, #232622 55%, #4A4D47 100%);
+  color: #FFFFFF; font-family: var(--fu-legend); font-weight: 700; font-size: 15px;
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+/* A 98 window's title bar, dressed by dressDialogs: an icon, the title, a
+   dimmer subtitle, and a raised close box. It sits 3px inside the frame, so
+   the window's grey border shows around it. */
+[data-theme="fieldunit"] .dlg h2 { display: flex; align-items: center; gap: 8px; margin: -15px -17px 14px; padding: 4px 4px 4px 7px; }
+[data-theme="fieldunit"] .fu-dlg-icon { display: block; flex: none; }
+[data-theme="fieldunit"] .fu-dlg-icon path { fill: none; stroke: #FFFFFF; stroke-width: 1.4px; stroke-linecap: round; stroke-linejoin: round; }
+[data-theme="fieldunit"] .fu-dlg-sub {
+  display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-weight: 600; font-size: 13px; letter-spacing: 0.1em; color: #A9ACA5;
+}
+[data-theme="fieldunit"] .fu-dlg-x,
+[data-theme="fieldunit"] .app-frame-btn {
+  display: block; flex: none; width: 20px; height: 18px; padding: 0; border: none; cursor: pointer;
+  background: #DADBD6 center / 10px 10px no-repeat; box-shadow: var(--fu-raised);
+}
+[data-theme="fieldunit"] .fu-dlg-x { margin-left: auto; }
+[data-theme="fieldunit"] .fu-dlg-x,
+[data-theme="fieldunit"] .app-frame-btn.is-close {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.8 1.8l6.4 6.4M8.2 1.8l-6.4 6.4' stroke='%23121312' stroke-width='1.9'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"] .fu-dlg-x:active,
+[data-theme="fieldunit"] .app-frame-btn:active { box-shadow: var(--fu-pressed); background-position: calc(50% + 1px) calc(50% + 1px); }
+[data-theme="fieldunit"] .fu-dlg-x:focus-visible,
+[data-theme="fieldunit"] .app-frame-btn:focus-visible { outline: 1px dotted #FFFFFF; outline-offset: 1px; }
+/* A dialog that is working refuses to close; its box says so. */
+[data-theme="fieldunit"] .dlg[aria-busy="true"] .fu-dlg-x { opacity: 0.45; pointer-events: none; }
+
+/* Weapon Lab's own window: the concept's title bar across the top, the same
+   98 bar and boxes as a dialog's, inside a grey frame. */
+[data-theme="fieldunit"][data-host="window"] body { border-color: #B7B9B3; }
+[data-theme="fieldunit"] .app-frame {
+  gap: 10px; padding: 0 5px 0 8px; color: #FFFFFF;
+  background-color: #0B0C0B; background-image: linear-gradient(90deg, #0B0C0B 0%, #232622 55%, #4A4D47 100%);
+}
+[data-theme="fieldunit"] .app-frame-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='7' cy='7' r='4.5' fill='none' stroke='%23FFFFFF' stroke-width='1.4'/%3E%3Cpath d='M7 .5v4M7 9.5v4M.5 7h4M9.5 7h4' stroke='%23FFFFFF' stroke-width='1.4'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"] .app-frame-name {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 15px; letter-spacing: 0.16em;
+  text-transform: uppercase; color: #FFFFFF;
+}
+[data-theme="fieldunit"] .app-frame-sub {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 13px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: #A9ACA5;
+}
+[data-theme="fieldunit"] .app-frame-buttons { align-self: center; gap: 2px; }
+[data-theme="fieldunit"] .app-frame-btn:hover { background-color: #E9EAE6; }
+[data-theme="fieldunit"] .app-frame-btn.is-close { margin-left: 4px; }
+[data-theme="fieldunit"] .app-frame-btn[data-act="minimize"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 8h5' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"] .app-frame-btn[data-act="maximize"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 1.5h8v7H1z' fill='none' stroke='%23121312' stroke-width='1'/%3E%3Cpath d='M1 2h8' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"][data-maximized="1"] .app-frame-btn[data-act="maximize"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M3.5 1.5h5v4.5' fill='none' stroke='%23121312' stroke-width='1'/%3E%3Cpath d='M3.5 1.5h5' stroke='%23121312' stroke-width='2'/%3E%3Cpath d='M1 4h5.5v5H1z' fill='none' stroke='%23121312' stroke-width='1'/%3E%3Cpath d='M1 4.5h5.5' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E");
+}
+
+/* 98 dimmed the desktop with a half-tone dither when it wanted your attention. */
+[data-theme="fieldunit"] .dlg::backdrop {
+  background: repeating-conic-gradient(rgba(20,21,19,0.5) 0% 25%, rgba(20,21,19,0) 0% 50%) 0 0 / 2px 2px;
+  backdrop-filter: none;
+}
+
+/* The install plan: plates, paper and a guarded acknowledgement. */
+[data-theme="fieldunit"] .plan-head {
+  background: #E4E5E1; border: 1px solid #55584F; box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px -1px 0 #A9ABA5;
+}
+[data-theme="fieldunit"] .plan-head.is-heavy { background-color: #E9E2D4; border-color: #6E4A10; }
+[data-theme="fieldunit"] .plan-head-text strong {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 16px; letter-spacing: 0.1em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .plan-head-text span { color: #3A3D38; }
+[data-theme="fieldunit"] .plan-head-tag { color: #9C1F16; border-color: #9C1F16; font-family: var(--fu-legend); font-weight: 700; }
+[data-theme="fieldunit"] .plan-notes,
+[data-theme="fieldunit"] .build-steps,
+[data-theme="fieldunit"] .plan-step {
+  background: var(--fu-paper); color: #1A1A17; box-shadow: 2px 2px 0 rgba(21,22,20,0.25);
+}
+[data-theme="fieldunit"] .plan-notes { padding: 8px 12px 8px 28px; }
+[data-theme="fieldunit"] .build-steps { padding: 8px 12px 8px 30px; margin: 0; color: #1A1A17; }
+[data-theme="fieldunit"] .plan-notes li { color: #1A1A17; }
+[data-theme="fieldunit"] .plan-notes-warn li::marker { color: #B8741A; }
+[data-theme="fieldunit"] .plan-step { border: none; }
+[data-theme="fieldunit"] .install-plan .plan-files { background: #FBFAF6; border: none; box-shadow: 2px 2px 0 rgba(21,22,20,0.25); }
+[data-theme="fieldunit"] .install-plan .plan-file { border-bottom: 1px dotted #C9C6BA; color: #1A1A17; }
+[data-theme="fieldunit"] .install-plan .plan-file .repl { color: #9C1F16; font-weight: 700; }
+[data-theme="fieldunit"] .install-plan .plan-file .size { color: #4C4F48; }
+[data-theme="fieldunit"] .plan-route-option { background: #ECE9DF; border: none; box-shadow: 2px 2px 0 rgba(21,22,20,0.25); }
+[data-theme="fieldunit"] .plan-route-option.is-on { background: var(--fu-paper); outline: 2px solid #121312; outline-offset: -2px; }
+[data-theme="fieldunit"] .plan-route-option.is-on strong { color: #121312; }
+[data-theme="fieldunit"] .install-acknowledgement {
+  background: #F6E4E1; border: 2px solid #B8241A; color: #5A120C;
+}
+[data-theme="fieldunit"] .install-run { background: var(--bg); border: 1px solid #8A8C86; box-shadow: var(--fu-etched); }
+[data-theme="fieldunit"] code.path { background: #F6F6F3; color: #1A1A17; border: none; box-shadow: var(--fu-thin); }
+/* A console command to type is a console line: phosphor in a sunken black
+   window. app.css gives it pale blue text for a dark page, which on this
+   look's white inset read at 1.16:1 -- found only once the mod-folder route
+   (the one with typed steps) came up in the audit. */
+[data-theme="fieldunit"] .step-cmd code {
+  background: var(--fu-screen); color: var(--fu-phosphor); border: none; box-shadow: var(--fu-field);
+  text-shadow: var(--fu-glow-soft);
+}
+
+/* Manage mods, import, settings: rows are plates on the chassis. */
+[data-theme="fieldunit"] .mod-row,
+[data-theme="fieldunit"] .import-found,
+[data-theme="fieldunit"] .settings-installed,
+[data-theme="fieldunit"] .game-state,
+[data-theme="fieldunit"] .stock-note {
+  background: #E4E5E1; border: 1px solid #8A8C86; box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px -1px 0 #A9ABA5;
+  color: #121312;
+}
+[data-theme="fieldunit"] .mod-row.is-open { border-color: #121312; }
+[data-theme="fieldunit"] .mod-name { color: #121312; font-family: var(--fu-legend); font-weight: 700; font-size: 16px; letter-spacing: 0.06em; }
+[data-theme="fieldunit"] .import-drop { background: #E4E5E1; border: 1px dashed #55584F; }
+[data-theme="fieldunit"] .import-drop.is-over { background: #D8E6CC; border-color: #3F6410; }
+[data-theme="fieldunit"] .import-kind { color: #2F4D0C; }
+[data-theme="fieldunit"] .pill-open { background: var(--fu-screen); color: #FFB23F; }
+[data-theme="fieldunit"] .btn-danger-ghost { color: #9C1F16; }
+[data-theme="fieldunit"] .btn-danger-ghost:hover:not(:disabled) { background: var(--bg); color: #9C1F16; box-shadow: var(--fu-raised); }
+[data-theme="fieldunit"] .settings-row { border-bottom: 1px solid #C3C4BF; }
+[data-theme="fieldunit"] .settings-look { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+[data-theme="fieldunit"] .console-tail {
+  background: var(--fu-screen); color: #9FE22E; box-shadow: var(--fu-field); border: none;
+  text-shadow: var(--fu-glow-soft);
+}
+[data-theme="fieldunit"] .game-cmd > summary,
+[data-theme="fieldunit"] .import-path > summary { color: #121312; }
+
+/* The Bots inspector's explanations are prose: paper. */
+[data-theme="fieldunit"] .bot-inspect { background: var(--fu-paper); color: #1A1A17; border-left: 1px solid #8A8C86; }
+
+/* ── toasts: small windows ─────────────────────────────────── */
+
+[data-theme="fieldunit"] .toast {
+  background: var(--bg); color: #121312; border: none;
+  box-shadow: var(--fu-raised), 3px 3px 0 rgba(21,22,20,0.4);
+  font-family: var(--sans);
+}
+
+/* ── CRT (Settings, Look: CRT off / scopes only / whole screen) ──────────────────────
+   html[data-crt=scopes|screen], set by applyCrt in app.js. Both bend the
+   scopes; only "screen" lays scanlines, a vignette, a glass
+   reflection and rounded corners over the whole window, all on one layer that
+   takes no clicks; dialogs sit in the browser's top layer above it, so they
+   carry their own scanlines. The scopes bend through the #fuBarrel filter,
+   which app.js builds the first time this is switched on. */
+
+[data-theme="fieldunit"][data-crt="screen"] body::after {
+  content: ""; position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+  z-index: 2147483000; pointer-events: none; border-radius: 26px;
+  background:
+    radial-gradient(ellipse 55% 38% at 24% 10%, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(0,0,0,0.42) 100%),
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(10,14,8,0.16) 2px, rgba(10,14,8,0.16) 3px);
+  box-shadow: 0 0 0 40px #0A0B0A, inset 0 0 90px rgba(0,0,0,0.4), inset 0 0 6px 2px rgba(0,0,0,0.75);
+}
+[data-theme="fieldunit"][data-crt="screen"] .dlg::after {
+  content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(10,14,8,0.16) 2px, rgba(10,14,8,0.16) 3px);
+}
+[data-theme="fieldunit"][data-crt] .chart-card canvas { filter: url(#fuBarrel); }
+[data-theme="fieldunit"] .settings-crt { margin: 0 0 0 8px; }
+
+/* ── switches ─────────────────────────────────────────────────────
+   Three kinds, by what the choice is (the concept's parts sheet, section 2
+   and 3). A tick in a list you are picking from is a 98 check box. A setting
+   that is on or off is a bat toggle, lever up for on. Something that cannot
+   be undone quietly sits behind a guarded switch (guardSwitch in app.js). */
+
+/* Picking: 98's check box, white and sunken, a black tick. */
+[data-theme="fieldunit"] input[type=checkbox] {
+  -webkit-appearance: none; appearance: none; flex: none;
+  width: 13px; height: 13px; margin: 0 6px 0 0; vertical-align: -2px; cursor: pointer;
+  background: #FFFFFF no-repeat center / 13px 13px; border: none; box-shadow: var(--fu-field);
+}
+[data-theme="fieldunit"] input[type=checkbox]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13'%3E%3Cpath d='M3 6.5 L5.5 9 L10 4' fill='none' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"] input[type=checkbox]:disabled { background-color: #DADBD6; cursor: default; }
+[data-theme="fieldunit"] input[type=checkbox]:focus-visible { outline: 1px dotted #121312; outline-offset: 2px; }
+/* The blocklist's chips carry their own look over a hidden box; leave it hidden. */
+[data-theme="fieldunit"] .bot-excl-item input[type=checkbox] { width: 1px; height: 1px; box-shadow: none; }
+
+/* Settings: a bat toggle, the concept's drawing at a size that sits in a line
+   of text. Up is on. */
+[data-theme="fieldunit"] .check > input[type=checkbox],
+[data-theme="fieldunit"] .form-check > input[type=checkbox],
+[data-theme="fieldunit"] .chart-controls label > input[type=checkbox],
+[data-theme="fieldunit"] .stat-row > input[type=checkbox] {
+  width: 34px; height: 29px; margin: -8px 6px -8px 0; vertical-align: middle;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='29' viewBox='0 0 75 64'%3E%3Ccircle cx='22' cy='32' r='13' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1.6'/%3E%3Ccircle cx='22' cy='32' r='7' fill='%237E817B' stroke='%233A3D38' stroke-width='1.6'/%3E%3Cg transform='rotate(194 22 32)'%3E%3Cpath d='M19.5 32 L20.6 10 L23.4 10 L24.5 32 Z' fill='%23E4E5E1' stroke='%233A3D38' stroke-width='1.6'/%3E%3Ccircle cx='22' cy='9' r='5' fill='%23F2F3EF' stroke='%233A3D38' stroke-width='1.6'/%3E%3C/g%3E%3Cdefs%3E%3CradialGradient id='l' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0' stop-color='%235B5F56'/%3E%3Cstop offset='1' stop-color='%232A2D27'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='60' cy='32' r='8' fill='url(%23l)' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E") no-repeat center / 34px 29px;
+  box-shadow: none;
+}
+/* On: the lever up and its LED lit, so the state reads without working out
+   which way is up. */
+[data-theme="fieldunit"] .check > input[type=checkbox]:checked,
+[data-theme="fieldunit"] .form-check > input[type=checkbox]:checked,
+[data-theme="fieldunit"] .chart-controls label > input[type=checkbox]:checked,
+[data-theme="fieldunit"] .stat-row > input[type=checkbox]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='29' viewBox='0 0 75 64'%3E%3Ccircle cx='22' cy='32' r='13' fill='%23B7B9B3' stroke='%2355584F' stroke-width='1.6'/%3E%3Ccircle cx='22' cy='32' r='7' fill='%237E817B' stroke='%233A3D38' stroke-width='1.6'/%3E%3Cg transform='rotate(-14 22 32)'%3E%3Cpath d='M19.5 32 L20.6 10 L23.4 10 L24.5 32 Z' fill='%23E4E5E1' stroke='%233A3D38' stroke-width='1.6'/%3E%3Ccircle cx='22' cy='9' r='5' fill='%23F2F3EF' stroke='%233A3D38' stroke-width='1.6'/%3E%3C/g%3E%3Cdefs%3E%3CradialGradient id='l' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0' stop-color='%23F4FFD6'/%3E%3Cstop offset='0.45' stop-color='%239FE22E'/%3E%3Cstop offset='1' stop-color='%233F6410'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='60' cy='32' r='14' fill='%239FE22E' opacity='0.35'/%3E%3Ccircle cx='60' cy='32' r='8' fill='url(%23l)' stroke='%23121312' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="fieldunit"] .check > input[type=checkbox]:disabled,
+[data-theme="fieldunit"] .form-check > input[type=checkbox]:disabled { background-color: transparent; opacity: 0.45; }
+
+/* Edit or compare: the one bat toggle drawn big, with its two legends. The
+   interlocked pair it replaces stays in the page for classic. */
+[data-theme="fieldunit"] #sidebar .mode-bar .segmented { display: none; }
+[data-theme="fieldunit"] .fu-bat {
+  display: inline-flex; align-items: center; gap: 8px; padding: 2px 6px 2px 2px;
+  background: none; border: none; box-shadow: none; cursor: pointer;
+}
+[data-theme="fieldunit"] .bat-svg { display: block; flex: none; }
+[data-theme="fieldunit"] .bat-plate { fill: #B7B9B3; stroke: #55584F; stroke-width: 1px; }
+[data-theme="fieldunit"] .bat-collar { fill: #7E817B; stroke: #3A3D38; stroke-width: 1px; }
+[data-theme="fieldunit"] .bat-lever { fill: #E4E5E1; stroke: #3A3D38; stroke-width: 1px; }
+[data-theme="fieldunit"] .bat-tip { fill: #F2F3EF; stroke: #3A3D38; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-bat-legend {
+  display: flex; flex-direction: column; gap: 2px; line-height: 1.1;
+  font-family: var(--fu-legend); font-weight: 500; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .fu-bat-legend > span { color: #4C4F48; }
+/* A lamp before each legend, lit on the mode in force. */
+[data-theme="fieldunit"] .fu-bat-legend > span { display: flex; align-items: center; gap: 6px; }
+[data-theme="fieldunit"] .fu-bat-legend > span::before {
+  content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312, inset 0 1px 2px rgba(0,0,0,0.7);
+}
+[data-theme="fieldunit"] .fu-bat-legend > span.is-on::before {
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .fu-bat-legend > span.is-on { color: #121312; font-weight: 700; }
+
+/* The guarded switch: a black plate with four rivets, the red cover on its
+   hinge, the lever under it, a lamp that goes red when armed. */
+[data-theme="fieldunit"] .fu-guard {
+  margin: 0; min-width: 0; padding: 6px 12px 10px; border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+  display: flex; align-items: center; gap: 18px;
+}
+[data-theme="fieldunit"] .fu-guard > legend {
+  padding: 0 5px; font-family: var(--fu-legend); font-weight: 600; font-size: 12px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .fu-guard input[type=checkbox] { display: none; }
+[data-theme="fieldunit"] .check.is-guarded { display: none; }
+[data-theme="fieldunit"] .fu-guard-switch { flex: none; padding: 0; border: none; background: none; box-shadow: none; cursor: pointer; }
+[data-theme="fieldunit"] .fu-guard-switch svg { display: block; }
+[data-theme="fieldunit"] .fu-guard-switch:focus-visible { outline: 1px dotted #121312; outline-offset: 2px; }
+[data-theme="fieldunit"] .fu-guard-plate { fill: #2B2D2A; stroke: #0B0C0B; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-guard-rivet { fill: #8E908A; }
+[data-theme="fieldunit"] .fu-guard-word {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 9px; letter-spacing: 0.14em;
+  fill: #D6D7D2; text-anchor: middle;
+}
+[data-theme="fieldunit"] .fu-guard-collar { fill: #9A9C96; stroke: #3A3D38; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-guard-hub { fill: #5A5D57; }
+[data-theme="fieldunit"] .fu-guard-hinge { fill: #8E908A; stroke: #3A3D38; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-guard-cover { fill: rgba(200,38,28,0.88); stroke: #6E1109; stroke-width: 1px; }
+/* The lever turns on its collar and the cover folds on its hinge (guardSwitch
+   sets both as transforms). Thrown back after a run, the lever goes first and
+   the cover drops over it. */
+[data-theme="fieldunit"] .fu-guard-lever { transform-origin: 60px 62px; transition: transform 120ms ease-in; }
+[data-theme="fieldunit"] .fu-guard-lid { transform-origin: 0 0; transition: transform 160ms ease-out; }
+[data-theme="fieldunit"] .fu-guard.is-thrown .fu-guard-lid { transition-delay: 160ms; }
+[data-theme="fieldunit"] .fu-guard-shine { stroke: rgba(255,210,200,0.55); stroke-width: 2px; }
+[data-theme="fieldunit"] .fu-guard-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+[data-theme="fieldunit"] .fu-guard-sentence {
+  margin: 0; padding: 8px 12px; background: var(--fu-paper); color: #1A1A17;
+  font-size: 12.5px; line-height: 1.5; box-shadow: 2px 2px 0 rgba(21,22,20,0.25);
+}
+[data-theme="fieldunit"] .fu-guard-step {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: #3A3D38;
+}
+[data-theme="fieldunit"] .fu-guard-state { flex: none; width: 74px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+[data-theme="fieldunit"] .fu-guard-lamp {
+  width: 16px; height: 16px; border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 30%, #5B5F56 0%, #2A2D27 70%);
+  box-shadow: 0 0 0 1px #121312, inset 0 1px 2px rgba(0,0,0,0.7);
+}
+[data-theme="fieldunit"] .fu-guard.is-armed .fu-guard-lamp {
+  background: var(--fu-lamp-red);
+  box-shadow: 0 0 0 1px #121312, 0 0 10px 2px rgba(229,55,43,0.95), 0 0 26px 7px rgba(229,55,43,0.45);
+}
+[data-theme="fieldunit"] .fu-guard-stateword {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 13px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: #121312;
+}
+
+/* ── paper, plates and screws ─────────────────────────────────────
+   The concept's parts sheet, section 8. */
+
+/* The control strip is screwed to the case at its four corners, and moves its
+   contents in from them. */
+[data-theme="fieldunit"] .topbar {
+  background-image: var(--fu-screw-a), var(--fu-screw-b), var(--fu-screw-c), var(--fu-screw-d);
+  background-position: left 5px top 5px, left 5px bottom 5px, right 5px top 5px, right 5px bottom 5px;
+  background-size: 10px 10px; background-repeat: no-repeat;
+  padding-left: 22px; padding-right: 22px;
+}
+
+/* Label plates: a fixed fact about the machine, fixed on. A screw at each
+   corner, the words kept clear of them. */
+[data-theme="fieldunit"] .plan-head,
+[data-theme="fieldunit"] .plan-backup,
+[data-theme="fieldunit"] .bot-status,
+[data-theme="fieldunit"] .settings-installed,
+[data-theme="fieldunit"] .game-state,
+[data-theme="fieldunit"] .stock-note {
+  background-image: var(--fu-screw-a), var(--fu-screw-d), var(--fu-screw-c), var(--fu-screw-b);
+  background-position: left 5px top 5px, left 5px bottom 5px, right 5px top 5px, right 5px bottom 5px;
+  background-size: 9px 9px; background-repeat: no-repeat;
+  padding-left: 22px; padding-right: 22px;
+}
+[data-theme="fieldunit"] .plan-backup {
+  margin-top: 10px; padding-top: 9px; padding-bottom: 9px;
+  background-color: #E4E5E1; border: 1px solid #55584F; box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px -1px 0 #A9ABA5;
+  color: #121312;
+}
+
+/* Continuous-feed printer paper: tractor holes down both margins and a
+   perforation inside each, for what the app prints out -- the files an
+   install writes, and the Changes view's per-gun lists. */
+[data-theme="fieldunit"] .install-plan .plan-files,
+[data-theme="fieldunit"] .fu-install-files,
+[data-theme="fieldunit"] .diff-weapon,
+[data-theme="fieldunit"] .fu-feed-paper,
+[data-theme="fieldunit"] .fu-slip-paper {
+  padding: 8px 28px 10px; border: none; box-shadow: 2px 2px 0 rgba(21,22,20,0.3);
+  background:
+    radial-gradient(circle at 50% 50%, #B5B6B0 0, #B5B6B0 3px, rgba(0,0,0,0) 3.5px) left top 4px / 16px 16px repeat-y,
+    radial-gradient(circle at 50% 50%, #B5B6B0 0, #B5B6B0 3px, rgba(0,0,0,0) 3.5px) right top 4px / 16px 16px repeat-y,
+    repeating-linear-gradient(to bottom, #C9C6BA 0, #C9C6BA 3px, rgba(0,0,0,0) 3px, rgba(0,0,0,0) 6px) left 16px top 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(to bottom, #C9C6BA 0, #C9C6BA 3px, rgba(0,0,0,0) 3px, rgba(0,0,0,0) 6px) right 16px top 0 / 1px 100% no-repeat,
+    #FBFAF6;
+}
+[data-theme="fieldunit"] .diff-weapon h3 {
+  margin: 0 0 4px; padding-left: 0; padding-right: 0; background: transparent; border-bottom: 1px solid #1A1A17;
+  font-family: var(--mono); font-weight: 400; letter-spacing: 0.06em; text-transform: none; color: #1A1A17;
+}
+[data-theme="fieldunit"] .diff-row { font-family: var(--mono); border-bottom: 1px dotted #C9C6BA; }
+
+/* The save dialog's printout (printSaveFeed / feedSave in app.js). The paper
+   hangs from a slot on the dialog's top edge and tucks under it; Save pulls
+   it in a line at a time, like a dot-matrix feed, and it comes out inside as
+   the filed slip. The dialog shows what hangs outside it. */
+[data-theme="fieldunit"] #dlgSave {
+  width: 540px; max-width: calc(100vw - 32px); overflow: visible;
+  transition: transform 200ms ease-out;
+}
+[data-theme="fieldunit"] .fu-feed { position: absolute; left: 20px; right: 20px; bottom: 100%; pointer-events: none; }
+[data-theme="fieldunit"] .fu-feed-clip { overflow: hidden; margin: 0 40px -11px; }
+[data-theme="fieldunit"] .fu-feed-paper {
+  border-top: 2px dashed #B9BAB4; box-shadow: none;
+  font-family: var(--mono); font-size: 13px; line-height: 1.5; color: #1A1A17;
+  transform: translateY(calc(100% + 12px));
+  transition: transform 1600ms steps(16, end);
+}
+[data-theme="fieldunit"] .fu-feed.is-out .fu-feed-paper { transform: none; transition: transform 900ms steps(9, end); }
+[data-theme="fieldunit"] .fu-feed-head {
+  display: flex; justify-content: space-between; gap: 12px; padding-bottom: 4px; margin-bottom: 4px;
+  border-bottom: 1px solid #1A1A17; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
+}
+[data-theme="fieldunit"] .fu-feed-head > span,
+[data-theme="fieldunit"] .fu-feed-row > span { overflow: hidden; text-overflow: ellipsis; }
+[data-theme="fieldunit"] .fu-feed-row {
+  display: grid; grid-template-columns: minmax(0, 12ch) minmax(0, 1fr) auto; gap: 8px;
+  padding: 1px 0; border-bottom: 1px dotted #C9C6BA; white-space: nowrap;
+}
+[data-theme="fieldunit"] .fu-feed-more { padding: 1px 0; color: #4C4F48; }
+[data-theme="fieldunit"] .fu-feed-foot { margin-top: 6px; text-align: center; letter-spacing: 0.1em; text-transform: uppercase; color: #4C4F48; }
+/* The slot: a plate screwed over the paper, two rollers and the mouth. */
+[data-theme="fieldunit"] .fu-slot {
+  position: relative; height: 22px;
+  background: var(--fu-screw-a) left 6px center / 10px 10px no-repeat,
+              var(--fu-screw-b) right 6px center / 10px 10px no-repeat, #C3C4BF;
+  box-shadow: var(--fu-raised);
+}
+[data-theme="fieldunit"] .fu-slot::before,
+[data-theme="fieldunit"] .fu-slot::after {
+  content: ""; position: absolute; top: 6px; width: 10px; height: 10px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #8A8C86 0%, #2A2D27 70%); box-shadow: 0 0 0 1px #121312;
+}
+[data-theme="fieldunit"] .fu-slot::before { left: 22px; }
+[data-theme="fieldunit"] .fu-slot::after { right: 22px; }
+[data-theme="fieldunit"] .fu-slot-mouth {
+  position: absolute; left: 38px; right: 38px; top: 8px; height: 5px;
+  background: #060805; box-shadow: inset 0 1px 2px #000000, 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .fu-save-state {
+  display: flex; align-items: center; gap: 8px; margin-right: auto;
+  font-family: var(--fu-legend); font-weight: 700; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .fu-save-state .fu-lamp { width: 12px; height: 12px; }
+[data-theme="fieldunit"] #dlgSave[data-feed="saved"] .field,
+[data-theme="fieldunit"] #dlgSave[data-feed="saved"] #saveSummary,
+[data-theme="fieldunit"] #dlgSave[data-feed="saved"] menu > button:not(.fu-save-close) { display: none; }
+/* The install dialog, scope inside (fuInstallLeft, fuInstallPaper and
+   fuInstallPaint in app.js): the scope, its status line and the files on the
+   left from the moment it opens, the plan on the right, whose steps light up
+   as the run goes. The other looks' run strip (#installRun) is not used. */
+[data-theme="fieldunit"] #dlgInstall.dlg-tall[open] { width: min(1120px, 96vw); }
+[data-theme="fieldunit"] #dlgInstall #installRun { display: none; }
+/* The columns scroll on their own: a long plan on the right must not stretch
+   the scope and push the file list out of the dialog on the left. */
+[data-theme="fieldunit"] .install-plan.fu-install {
+  display: grid; grid-template-columns: 440px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  gap: 14px; align-items: stretch; overflow: hidden;
+}
+[data-theme="fieldunit"] .fu-install-left,
+[data-theme="fieldunit"] .fu-install-right {
+  min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 10px;
+}
+[data-theme="fieldunit"] .fu-install-right { gap: 12px; padding: 0 6px 6px 2px; }
+[data-theme="fieldunit"] .fu-install .plan-route-option strong { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+[data-theme="fieldunit"] .fu-route-badge {
+  flex: none; padding: 1px 6px; background: #121312; color: #F3F0E7;
+  font-family: var(--fu-legend); font-weight: 700; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .fu-route-why { font-size: 12px; line-height: 1.4; color: #9C1F16; }
+/* What the game holds this way (paintInstallRoutes): an indicator window on
+   the card, its lamp green when it is the version in view, amber when older.
+   "Selected" is the choice; this is what is on disk. */
+[data-theme="fieldunit"] .fu-route-plate {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 5px 9px;
+  background: #060805; box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #3A3D38;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.35; letter-spacing: 0.04em;
+  color: var(--fu-lit); text-shadow: var(--fu-glow); text-align: left;
+}
+[data-theme="fieldunit"] .fu-route-plate .fu-lamp { width: 9px; height: 9px; flex: none; }
+[data-theme="fieldunit"] .fu-route-plate b {
+  flex: none; font-family: var(--fu-legend); font-weight: 700; font-size: 11px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--fu-lit);
+}
+/* Its words, not the card's dim note colour (app.css, .plan-route-option span). */
+[data-theme="fieldunit"] .fu-route-plate span:last-child {
+  min-width: 0; overflow-wrap: anywhere; font-size: 11.5px; color: var(--fu-lit);
+}
+[data-theme="fieldunit"] .fu-install-steps li.is-here { color: #1A1A17; }
+/* The install scope bends with the other scopes (the CRT setting). */
+[data-theme="fieldunit"][data-crt] .fu-atom canvas { filter: url(#fuBarrel); }
+[data-theme="fieldunit"] .fu-scope-head { flex: none; height: 20px; display: flex; align-items: center; gap: 8px; }
+[data-theme="fieldunit"] .fu-scope-title,
+[data-theme="fieldunit"] .fu-scope-word {
+  font-family: var(--fu-legend); font-weight: 700; font-size: 13px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .fu-scope-word { min-width: 70px; }
+[data-theme="fieldunit"] .fu-scope-rule { flex: 1 1 auto; height: 0; border-top: 1px solid #8A8C86; border-bottom: 1px solid #FFFFFF; }
+[data-theme="fieldunit"] .fu-scope-head .fu-lamp { width: 12px; height: 12px; }
+[data-theme="fieldunit"] .fu-install-screen { flex: none; height: 320px; display: flex; }
+/* The status line: the scope's LCD, dim until the switch is armed, red on a fault. */
+[data-theme="fieldunit"] .fu-install-lcd {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px;
+  background: #060805; box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #3A3D38;
+  font-family: var(--mono); font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--fu-lit); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .fu-install-lcd-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* It clips for its ellipsis, which boxed in its own glow: room for the glow
+   inside the clip, taken back by the margin (as the tree's selected name). */
+[data-theme="fieldunit"] .fu-install-lcd-text { padding: 8px 12px; margin: -8px -12px; }
+[data-theme="fieldunit"] .fu-install-lcd-count { flex: none; }
+[data-theme="fieldunit"] #dlgInstall[data-scope="standby"] .fu-install-lcd { color: #5E8A1C; text-shadow: none; }
+[data-theme="fieldunit"] #dlgInstall[data-scope="failed"] .fu-install-lcd { color: #FF6B5E; text-shadow: 0 0 6px rgba(229,55,43,0.6); }
+[data-theme="fieldunit"] .fu-install-alert {
+  margin: 0; padding-top: 8px; border-top: 1px dashed #B9B6AA;
+  font-size: 12px; line-height: 1.45; font-weight: 600; color: #9C1F16; overflow-wrap: anywhere;
+}
+[data-theme="fieldunit"] .fu-install-alert[hidden] { display: none; }
+/* The files, printed, each with what the server says has happened to it. */
+[data-theme="fieldunit"] .fu-install-files { flex: none; font-family: var(--mono); font-size: 11px; line-height: 1.4; color: #1A1A17; }
+[data-theme="fieldunit"] .fu-install-files-head {
+  display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; padding-bottom: 5px;
+  border-bottom: 1px solid #1A1A17; letter-spacing: 0.06em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .fu-install-file {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) 78px; gap: 8px; align-items: center;
+  padding: 3px 0; border-bottom: 1px dotted #C9C6BA;
+}
+[data-theme="fieldunit"] .fu-install-file-kind { text-transform: uppercase; }
+[data-theme="fieldunit"] .fu-install-file-kind.is-repl { font-weight: 700; color: #9C1F16; }
+[data-theme="fieldunit"] .fu-install-file-path { overflow-wrap: anywhere; }
+[data-theme="fieldunit"] .fu-install-file-state {
+  display: flex; align-items: center; justify-content: flex-end; gap: 5px; white-space: nowrap; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .fu-install-file-state .fu-lamp { width: 8px; height: 8px; }
+[data-theme="fieldunit"] .fu-install-file-state .fu-lamp.is-none { display: none; }
+[data-theme="fieldunit"] .fu-install-file-state .fu-lamp.is-none + .fu-install-file-word { color: #6E716A; }
+/* Where the originals go: the plan's label plate, one line, its note under it. */
+[data-theme="fieldunit"] .fu-install-backup { flex: none; margin-top: 0; display: flex; align-items: center; gap: 10px; }
+[data-theme="fieldunit"] .fu-install-backup-label {
+  flex: none; white-space: nowrap; font-family: var(--fu-legend); font-weight: 700; font-size: 13px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #121312; text-shadow: 0 1px 0 #FFFFFF;
+}
+[data-theme="fieldunit"] .fu-install-backup code.path { flex: 1 1 auto; min-width: 0; padding: 3px 8px; overflow-wrap: anywhere; }
+[data-theme="fieldunit"] .fu-install-backup .btn { flex: none; }
+[data-theme="fieldunit"] .fu-install-backup-note { flex: none; margin: -4px 0 0; font-size: 12px; line-height: 1.45; color: #3A3D38; }
+/* How it gets into the game: an etched group box, the dial left, the routes stacked. */
+[data-theme="fieldunit"] .fu-install .plan-route {
+  position: relative; margin: 8px 0 0; padding: 14px 12px 12px; border: 1px solid #8A8C86; box-shadow: var(--fu-etched);
+}
+[data-theme="fieldunit"] .fu-install .plan-route:empty { display: none; }
+[data-theme="fieldunit"] .fu-install .plan-route-label {
+  position: absolute; top: -9px; left: 8px; margin: 0; padding: 0 5px; background: var(--bg); line-height: 16px;
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .fu-install .plan-route-options:has(.fu-dial) { grid-template-columns: 110px minmax(0, 1fr); row-gap: 6px; }
+[data-theme="fieldunit"] .fu-install .plan-route-options:has(.fu-dial) > .fu-dial { grid-column: 1; grid-row: 1 / span 2; }
+[data-theme="fieldunit"] .fu-install .plan-route-options:has(.fu-dial) > .plan-route-option { grid-column: 2; }
+/* What it does and what is worth knowing: paper, the steps with a lamp each. */
+[data-theme="fieldunit"] .fu-install-paper {
+  position: relative; padding: 12px 16px 14px; background: var(--fu-paper); color: #1A1A17;
+  box-shadow: 2px 2px 0 rgba(21,22,20,0.3);
+}
+[data-theme="fieldunit"] .fu-install-worth { transform: none; }
+[data-theme="fieldunit"] .fu-install-paper-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; padding-bottom: 5px;
+  border-bottom: 1px solid #1A1A17; font-family: var(--fu-legend); font-weight: 700; font-size: 13px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] details.fu-install-steps > summary.fu-install-paper-head {
+  list-style: none; cursor: pointer; user-select: none;
+}
+[data-theme="fieldunit"] details.fu-install-steps > summary.fu-install-paper-head::-webkit-details-marker { display: none; }
+[data-theme="fieldunit"] details.fu-install-steps:not([open]) { padding-bottom: 10px; }
+[data-theme="fieldunit"] details.fu-install-steps:not([open]) > summary.fu-install-paper-head {
+  margin-bottom: 0; padding-bottom: 0; border-bottom: none;
+}
+[data-theme="fieldunit"] .fu-install-paper-title::before {
+  content: "\25B8"; display: inline-block; width: 12px; margin-right: 4px; font-size: 11px;
+}
+[data-theme="fieldunit"] details.fu-install-steps[open] .fu-install-paper-title::before { content: "\25BE"; }
+[data-theme="fieldunit"] .fu-install-paper-note {
+  font-family: var(--mono); font-weight: 400; font-size: 11.5px; letter-spacing: 0.06em; color: #3A3D38;
+}
+[data-theme="fieldunit"] .fu-install-steps ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+[data-theme="fieldunit"] .fu-install-steps li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.45; }
+[data-theme="fieldunit"] .fu-install-steps li > .fu-lamp { width: 10px; height: 10px; margin-top: 4px; }
+[data-theme="fieldunit"] .fu-install-step-n { width: 14px; flex: none; font-weight: 600; }
+[data-theme="fieldunit"] .fu-install-steps li.is-done { color: #4C4F48; }
+[data-theme="fieldunit"] .fu-install-steps li.is-now { color: #121312; font-weight: 600; }
+[data-theme="fieldunit"] .fu-install-steps li.is-bad { color: #9C1F16; font-weight: 600; }
+[data-theme="fieldunit"] .fu-install-steps .fu-install-alert { margin-top: 10px; }
+[data-theme="fieldunit"] .fu-install-worth .plan-notes { margin: 0; padding: 0 0 0 18px; background: none; box-shadow: none; transform: none; }
+/* Only success is stamped: on a fault the alert line is the thing to read. */
+[data-theme="fieldunit"] .fu-install-stamp {
+  position: absolute; right: 18px; bottom: 16px; padding: 2px 10px; border: 3px solid #121312; color: #121312;
+  background: rgba(243,240,231,0.85); pointer-events: none;
+  font-family: var(--fu-legend); font-weight: 700; font-size: 26px; line-height: 1.1; letter-spacing: 0.12em;
+  text-transform: uppercase; transform: rotate(-8deg); animation: fu-install-stamp 480ms ease-out both;
+}
+[data-theme="fieldunit"] .fu-install-stamp[hidden] { display: none; }
+@keyframes fu-install-stamp {
+  0% { transform: rotate(-12deg) scale(1.6); opacity: 0; }
+  70% { transform: rotate(-7deg) scale(0.96); opacity: 1; }
+  100% { transform: rotate(-8deg) scale(1); opacity: 1; }
+}
+/* A lamp that blinks: the step the run is on, and the scope while it writes. */
+[data-theme="fieldunit"] .fu-lamp.is-blink { animation: fu-lamp-blink 0.6s steps(1) infinite; }
+@keyframes fu-lamp-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.25; } }
+/* While it writes, the choices that no longer matter step back. */
+[data-theme="fieldunit"] #dlgInstall .fu-install .plan-route,
+[data-theme="fieldunit"] #dlgInstall .fu-install-worth { transition: opacity 300ms linear; }
+[data-theme="fieldunit"] #dlgInstall[data-atom="running"] .fu-install .plan-route,
+[data-theme="fieldunit"] #dlgInstall[data-atom="running"] .fu-install-worth { opacity: 0.5; }
+[data-theme="fieldunit"] #dlgInstall menu { align-items: center; }
+[data-theme="fieldunit"] .fu-install-note { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 1.4; color: #3A3D38; }
+@media (max-width: 1040px) {
+  /* One column: the plan scrolls as a whole again, under the scope. */
+  [data-theme="fieldunit"] .install-plan.fu-install { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; overflow: auto; }
+  [data-theme="fieldunit"] .fu-install-left,
+  [data-theme="fieldunit"] .fu-install-right { overflow: visible; min-height: auto; }
+  [data-theme="fieldunit"] .fu-install-screen { flex: none; height: 240px; min-height: 240px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="fieldunit"] .fu-lamp.is-blink,
+  [data-theme="fieldunit"] .fu-install-stamp { animation: none; }
+}
+/* The install's printout (fuLog* in app.js): a printer bolted beside the
+   dialog, which moves over to make room, centred with it as one. Its slot at
+   the top; the save dialog's continuous-feed paper hanging from it over the
+   page, newest line at the slot, running off the foot of the window. Too
+   narrow a window for both, and there is no printer. */
+[data-theme="fieldunit"] #dlgInstall { --fu-lane: 300px; --fu-lane-gap: 18px; }
+@media (min-width: 1340px) {
+  [data-theme="fieldunit"] #dlgInstall.has-log.dlg-tall[open] {
+    right: calc(var(--fu-lane) + var(--fu-lane-gap));
+    width: min(1120px, calc(96vw - var(--fu-lane) - var(--fu-lane-gap)));
+    overflow: visible;
+  }
+}
+@media (max-width: 1339px) { [data-theme="fieldunit"] .fu-log { display: none; } }
+[data-theme="fieldunit"] .fu-log {
+  position: absolute; left: calc(100% + var(--fu-lane-gap)); top: 0; width: var(--fu-lane); height: 100vh;
+  display: flex; flex-direction: column; align-items: center; pointer-events: none;
+}
+/* The housing: a plate with its lamp and line count over the slot. */
+[data-theme="fieldunit"] .fu-log-head {
+  position: relative; z-index: 3; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  padding: 7px 24px 3px;
+  background: var(--fu-screw-a) left 6px top 6px / 9px 9px no-repeat, var(--fu-screw-c) right 6px top 6px / 9px 9px no-repeat, #C3C4BF;
+  box-shadow: var(--fu-raised);
+  font-family: var(--fu-legend); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #121312;
+}
+[data-theme="fieldunit"] .fu-log-head .fu-lamp { width: 10px; height: 10px; flex: none; }
+[data-theme="fieldunit"] .fu-log-word { color: #3A3D38; font-weight: 600; }
+[data-theme="fieldunit"] .fu-log-count { margin-left: auto; font-family: var(--mono); font-weight: 400; letter-spacing: 0.06em; color: #3A3D38; }
+[data-theme="fieldunit"] .fu-log > .fu-slot { width: 100%; z-index: 3; box-shadow: var(--fu-raised), 0 3px 4px rgba(0,0,0,0.35); }
+/* Out of the mouth: the lead (or, torn, the stub) and the sheet. */
+[data-theme="fieldunit"] .fu-log-out { position: relative; width: calc(100% - 44px); margin-top: -9px; }
+[data-theme="fieldunit"] .fu-log-stub,
+[data-theme="fieldunit"] .fu-log-paper {
+  box-sizing: border-box; box-shadow: 2px 2px 0 rgba(21,22,20,0.3);
+  background:
+    radial-gradient(circle at 50% 50%, #B5B6B0 0, #B5B6B0 3px, rgba(0,0,0,0) 3.5px) left bottom 4px / 16px 16px repeat-y,
+    radial-gradient(circle at 50% 50%, #B5B6B0 0, #B5B6B0 3px, rgba(0,0,0,0) 3.5px) right bottom 4px / 16px 16px repeat-y,
+    repeating-linear-gradient(to bottom, #C9C6BA 0, #C9C6BA 3px, rgba(0,0,0,0) 3px, rgba(0,0,0,0) 6px) left 16px top 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(to bottom, #C9C6BA 0, #C9C6BA 3px, rgba(0,0,0,0) 3px, rgba(0,0,0,0) 6px) right 16px top 0 / 1px 100% no-repeat,
+    #FBFAF6;
+}
+[data-theme="fieldunit"] .fu-log-stub { height: 40px; border-bottom: 2px dashed #B9BAB4; }
+[data-theme="fieldunit"] .fu-log[data-printed]:not([data-torn]) .fu-log-stub { display: none; }
+[data-theme="fieldunit"] .fu-log:not([data-printed]) .fu-log-paper { display: none; }
+/* The holes sit at the sheet's foot, which is the part that moves as lines
+   feed in at the top, so they travel with the paper. */
+[data-theme="fieldunit"] .fu-log-paper {
+  position: relative; padding: 16px 28px 14px;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.4; color: #1A1A17;
+  transform-origin: 50% 0; transition: transform 650ms cubic-bezier(0.5, 0, 0.2, 1);
+}
+/* Torn at the perforation: the sheet drops and leans, the stub stays up. */
+[data-theme="fieldunit"] .fu-log[data-torn] .fu-log-stub { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
+[data-theme="fieldunit"] .fu-log[data-torn] .fu-log-paper { border-top: 2px dashed #B9BAB4; transform: translateY(52px) rotate(1.4deg); }
+/* A line: fed in a step at a time, then struck left to right by the head. */
+[data-theme="fieldunit"] .fu-log-row {
+  padding: 3px 0 2px; border-bottom: 1px dotted #C9C6BA; overflow: hidden;
+  animation: fu-log-feed 180ms steps(3, end) both;
+}
+[data-theme="fieldunit"] .fu-log-row > * { animation: fu-log-strike 300ms steps(12, end) 150ms both; }
+@keyframes fu-log-feed { from { max-height: 0; } to { max-height: 120px; } }
+@keyframes fu-log-strike { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+[data-theme="fieldunit"] .fu-log-meta { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.06em; color: #6E716A; }
+[data-theme="fieldunit"] .fu-log-text { letter-spacing: 0.04em; text-transform: uppercase; overflow-wrap: anywhere; }
+[data-theme="fieldunit"] .fu-log-sub { padding-left: 12px; font-size: 10.5px; color: #4C4F48; overflow-wrap: anywhere; }
+[data-theme="fieldunit"] .fu-log-row.is-note .fu-log-text,
+[data-theme="fieldunit"] .fu-log-row.is-file .fu-log-text { padding-left: 6px; }
+[data-theme="fieldunit"] .fu-log-row.is-head { border-bottom: none; }
+[data-theme="fieldunit"] .fu-log-row.is-head .fu-log-text { letter-spacing: 0.1em; }
+[data-theme="fieldunit"] .fu-log-row.is-rule { border-bottom: none; }
+[data-theme="fieldunit"] .fu-log-row.is-rule .fu-log-text { color: #8A8C86; white-space: nowrap; overflow: hidden; }
+[data-theme="fieldunit"] .fu-log-row.is-err .fu-log-text { text-transform: none; font-weight: 700; color: #9C1F16; }
+[data-theme="fieldunit"] .fu-log-row.is-end .fu-log-text { font-size: 13px; letter-spacing: 0.1em; }
+[data-theme="fieldunit"] .fu-log-row.is-end { border-bottom: 1px solid #1A1A17; }
+[data-theme="fieldunit"] .fu-log-row.is-gap { height: 30px; padding: 0; border-bottom: none; }
+/* The run's verdict, stamped over the last lines: the save slip's stamp,
+   red when nothing ended up installed. */
+[data-theme="fieldunit"] .fu-log-stamp {
+  position: absolute; right: 30px; top: 16px; z-index: 2; padding: 1px 10px;
+  border: 2px solid #2F4D0C; color: #2F4D0C; background: rgba(251,250,246,0.85);
+  font-family: var(--fu-legend); font-weight: 700; font-size: 17px; letter-spacing: 0.14em; text-transform: uppercase;
+  transform: rotate(-6deg); animation: fu-slip-stamp 1100ms ease-out both;
+}
+[data-theme="fieldunit"] .fu-log-stamp.is-bad { border-color: #B8241A; color: #9C1F16; }
+[data-theme="fieldunit"] .fu-log-stamp[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="fieldunit"] .fu-log-row,
+  [data-theme="fieldunit"] .fu-log-row > *,
+  [data-theme="fieldunit"] .fu-log-stamp { animation: none; }
+  [data-theme="fieldunit"] .fu-log-paper { transition: none; }
+}
+[data-theme="fieldunit"] .fu-atom {
+  flex: 1 1 auto; min-height: 160px; display: flex; padding: 12px; border-radius: 22px;
+  background: #2B2D2A; box-shadow: inset 0 2px 0 #4A4D47, inset 0 -2px 0 #0B0C0B, 0 0 0 1px #0B0C0B;
+}
+[data-theme="fieldunit"] .fu-atom-screen {
+  position: relative; flex: 1 1 auto; border-radius: 14px; overflow: hidden;
+  background: #050704; box-shadow: inset 0 0 0 1px #000000;
+}
+[data-theme="fieldunit"] .fu-atom canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+[data-theme="fieldunit"] .fu-atom-glass {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; border-radius: 14px;
+  background:
+    radial-gradient(ellipse 55% 38% at 24% 10%, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(0,0,0,0.5) 100%),
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(10,14,8,0.22) 2px, rgba(10,14,8,0.22) 3px);
+  box-shadow: inset 0 0 40px rgba(0,0,0,0.6);
+}
+/* After a successful install the dialog waits on the atom: Close, or Play. */
+[data-theme="fieldunit"] #dlgInstall[data-atom="done"] menu > button:not(.fu-install-end) { display: none; }
+
+/* The plan's folded help: an etched panel, its legend the section heads'. */
+[data-theme="fieldunit"] .plan-help { border: none; border-radius: 0; background: var(--bg); box-shadow: var(--fu-etched); }
+[data-theme="fieldunit"] .plan-help-head {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 12px; letter-spacing: 0.12em; color: var(--text);
+}
+
+/* The stat drawers' hints: tape stuck at the top of the drawer or block it
+   explains. A second strip under the first leans the other way. */
+[data-theme="fieldunit"] .stat-hint {
+  margin: 10px 0 4px 14px; padding: 6px 26px 7px 22px;
+  max-width: min(640px, calc(100% - 28px));
+}
+[data-theme="fieldunit"] .stat-hint + .stat-hint { margin-top: 2px; transform: rotate(0.5deg); }
+[data-theme="fieldunit"] .stat-hint + .stat-row,
+[data-theme="fieldunit"] .stat-hint + .stat-sub { margin-top: 8px; }
+[data-theme="fieldunit"] .stat-hint p { font-size: 13.5px; }
+
+/* Help on tape (wireHoverTips in app.js): a control's title, stuck beside it.
+   It is a popover, so the UA's centred, bordered box is undone here. */
+[data-theme="fieldunit"] .fu-tip {
+  position: fixed; inset: auto; margin: 0; border: none; overflow: visible; height: auto;
+  max-width: 340px; padding: 7px 22px 8px 20px; pointer-events: none; color: #18181A;
+}
+[data-theme="fieldunit"] .fu-tip p { font-size: 13px; line-height: 1.35; white-space: pre-line; }
+
+/* The plan's after-install tip, on masking tape (the front panel's). */
+[data-theme="fieldunit"] .plan-tape { width: fit-content; max-width: calc(100% - 28px); margin: 16px 0 8px 14px; }
+
+/* What came through the slot, filed. */
+[data-theme="fieldunit"] .fu-slip { overflow: hidden; padding: 0 3px 4px 0; }
+[data-theme="fieldunit"] .fu-slip-paper {
+  position: relative; border-bottom: 2px dashed #B9BAB4;
+  font-family: var(--mono); font-size: 13px; line-height: 1.5; color: #1A1A17;
+  animation: fu-slip-in 700ms steps(7, end) both;
+}
+[data-theme="fieldunit"] .fu-slip-label,
+[data-theme="fieldunit"] .fu-slip-note { margin-right: 84px; padding: 1px 0; overflow-wrap: anywhere; }
+[data-theme="fieldunit"] .fu-slip-label { border-bottom: 1px dotted #C9C6BA; }
+[data-theme="fieldunit"] .fu-slip-note { color: #4C4F48; white-space: pre-line; }
+[data-theme="fieldunit"] .fu-slip-stamp {
+  position: absolute; right: 30px; bottom: 10px; padding: 1px 10px;
+  border: 2px solid #2F4D0C; color: #2F4D0C; background: rgba(251,250,246,0.85);
+  font-family: var(--fu-legend); font-weight: 700; font-size: 17px; letter-spacing: 0.14em; text-transform: uppercase;
+  transform: rotate(-6deg); animation: fu-slip-stamp 1100ms ease-out both;
+}
+@keyframes fu-slip-in { from { transform: translateY(-101%); } to { transform: none; } }
+@keyframes fu-slip-stamp {
+  0%, 70% { opacity: 0; transform: rotate(-6deg) scale(1.6); }
+  100% { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="fieldunit"] #dlgSave,
+  [data-theme="fieldunit"] .fu-feed-paper,
+  [data-theme="fieldunit"] .fu-feed.is-out .fu-feed-paper { transition: none; }
+  [data-theme="fieldunit"] .fu-slip-paper,
+  [data-theme="fieldunit"] .fu-slip-stamp { animation: none; }
+}
+
+/* Printed inserts lie on the panel a hair off square, as paper does. */
+[data-theme="fieldunit"] .install-plan .plan-notes { transform: rotate(-0.25deg); }
+[data-theme="fieldunit"] .install-plan .build-steps,
+[data-theme="fieldunit"] .install-plan .plan-steps { transform: rotate(0.2deg); }
+[data-theme="fieldunit"] .stat-group-note { transform: rotate(-0.15deg); }
+
+/* A route the edit rules out wears a rubber stamp. */
+[data-theme="fieldunit"] .plan-route-option { position: relative; overflow: hidden; }
+[data-theme="fieldunit"] .fu-stamp {
+  position: absolute; right: 10px; top: 14px; padding: 2px 8px;
+  border: 2px solid #B8241A; color: #9C1F16; background: rgba(236,233,223,0.85);
+  font-family: var(--fu-legend); font-weight: 700; font-size: 14px; letter-spacing: 0.12em;
+  text-transform: uppercase; transform: rotate(-7deg); pointer-events: none;
+}
+
+/* The rotary selector between the two routes (routeDial in app.js). */
+[data-theme="fieldunit"] .plan-route-options:has(.fu-dial) { grid-template-columns: minmax(0, 1fr) 124px minmax(0, 1fr); }
+[data-theme="fieldunit"] .fu-dial {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 0; border: none; background: none; box-shadow: none; cursor: pointer;
+}
+[data-theme="fieldunit"] .fu-dial:disabled { cursor: default; }
+[data-theme="fieldunit"] .fu-dial svg { display: block; }
+[data-theme="fieldunit"] .fu-dial:focus-visible { outline: 1px dotted #121312; outline-offset: 0; }
+[data-theme="fieldunit"] .fu-dial-arc { fill: none; stroke: #121312; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-dial-ticks { fill: none; stroke: #121312; stroke-width: 2px; }
+[data-theme="fieldunit"] .fu-dial-num { font-family: var(--fu-legend); font-weight: 700; font-size: 13px; fill: #121312; text-anchor: middle; }
+[data-theme="fieldunit"] .fu-dial-pin { fill: #E5372B; stroke: #72120C; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-dial-body { fill: #2B2D2A; stroke: #0B0C0B; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-dial-knurl { fill: none; stroke: #121312; stroke-width: 1.3px; }
+[data-theme="fieldunit"] .fu-dial-pointer { fill: #1C1D1B; stroke: #000000; stroke-width: 1px; }
+[data-theme="fieldunit"] .fu-dial-line { stroke: #F4F5F0; stroke-width: 3px; }
+[data-theme="fieldunit"] .fu-dial-legend {
+  font-family: var(--fu-legend); font-weight: 600; font-size: 11px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: #3A3D38; text-align: center;
+}
+
+/* ── knob panels are screwed on ────────────────────────────────── */
+[data-theme="fieldunit"] .knob-group {
+  background-image: var(--fu-screw-a), var(--fu-screw-d), var(--fu-screw-c), var(--fu-screw-b);
+  /* The top pair sits below the legend line, which the top-left one would
+     otherwise cut into (measured: 5px into every panel's name). */
+  background-position: left 5px top 19px, left 5px bottom 5px, right 5px top 19px, right 5px bottom 5px;
+  background-size: 9px 9px; background-repeat: no-repeat;
+}
+
+/* ── the weapon list shows the comparison in both modes ───────────────
+   Classic marks a pinned gun with a left edge in its series colour; this look
+   had taken every row's left border away, and the colours with it. A lamp in
+   the gun's own colour and an edge of it, whatever the mode. */
+[data-theme="fieldunit"] .tree-item.is-compared { box-shadow: inset 4px 0 0 var(--compare-color, #121312); }
+[data-theme="fieldunit"] .sidebar .tree-item.is-compared::before {
+  content: ""; display: inline-block; flex: none; width: 7px; height: 7px; margin-right: 6px; vertical-align: 0;
+  border-radius: 50%; background: var(--compare-color, #121312);
+  box-shadow: 0 0 0 1px #121312, 0 0 5px var(--compare-color, rgba(0,0,0,0));
+}
+
+/* ── the installed readout reads whole ───────────────────────────
+   Classic caps it at 130px. Here it holds the mod and version only (the
+   lamp says installed, the tooltip has the rest), uncapped, and gives way
+   with an ellipsis only if the window is too narrow for the bar. */
+[data-theme="fieldunit"] #installFlag { max-width: none; min-width: 0; flex-shrink: 1; }
+/* The bar's groups sit 8px apart rather than 12, which is what lets a mod
+   name of this length read whole at 1280px (measured 8px short at 12). */
+[data-theme="fieldunit"] .topbar { gap: 8px; }
+/* For it to give way at all, its group has to be allowed to shrink, and
+   everything else in the group told not to. */
+[data-theme="fieldunit"] .topbar-group:has(#installFlag) { min-width: 0; }
+[data-theme="fieldunit"] .topbar-group:has(#installFlag) > :not(#installFlag) { flex: none; }
+
+/* ── drop-down lists ───────────────────────────────────────────
+   The open list is the browser's own unless it lets a page style it
+   (customizable select, appearance: base-select; Edge has it). Where it does,
+   the list is 98's: white in a black frame, the row under the pointer a small
+   screen. The top bar's LED pickers open onto a black list with phosphor
+   rows. Where it does not, everything below is skipped and the native list
+   stays. */
+@supports (appearance: base-select) {
+  [data-theme="fieldunit"] select,
+  [data-theme="fieldunit"] select::picker(select) { appearance: base-select; }
+  /* The top bar's LED rule set appearance: none with more weight; this
+     one matches it and comes later. */
+  [data-theme="fieldunit"] .topbar select { appearance: base-select; }
+  [data-theme="fieldunit"] select::picker-icon { display: none; }
+  [data-theme="fieldunit"] select::picker(select) {
+    margin: 0; padding: 2px; border: 1px solid #121312; border-radius: 0;
+    background: #FFFFFF; color: #121312; box-shadow: 3px 3px 0 rgba(21,22,20,0.35);
+    font-family: var(--sans); font-size: 13px;
+  }
+  [data-theme="fieldunit"] select option {
+    padding: 3px 10px; background: transparent; color: #121312; text-shadow: none; border-radius: 0;
+  }
+  [data-theme="fieldunit"] select option::checkmark { display: none; }
+  [data-theme="fieldunit"] select option:checked { font-weight: 600; }
+  [data-theme="fieldunit"] select option:hover,
+  [data-theme="fieldunit"] select option:focus-visible {
+    background: #0B0C0B; color: var(--fu-lit); outline: none; text-shadow: var(--fu-glow);
+  }
+  [data-theme="fieldunit"] .topbar select::picker(select) {
+    background: #060805; color: #9FE22E; font-family: var(--mono); font-size: 12px;
+  }
+  [data-theme="fieldunit"] .topbar select option { background: transparent; color: #9FE22E; }
+  [data-theme="fieldunit"] .topbar select option:hover,
+  [data-theme="fieldunit"] .topbar select option:focus-visible { background: #1B3510; color: #D9FF8A; }
+}
+
+/* The app's own drop-down list, for browsers that cannot style theirs
+   (openFuPop in app.js; Firefox). Drawn to match the one Edge draws above:
+   same frame, same rows, same highlighted row. */
+[data-theme="fieldunit"] .fu-picker {
+  position: fixed; z-index: 1000; margin: 0; padding: 2px; box-sizing: border-box;
+  width: max-content; max-width: calc(100vw - 16px); overflow-x: hidden; overflow-y: auto;
+  border: 1px solid #121312; background: #FFFFFF; color: #121312;
+  box-shadow: 3px 3px 0 rgba(21,22,20,0.35);
+  font-family: var(--sans); font-size: 13px; line-height: normal;
+}
+[data-theme="fieldunit"] .fu-picker-row { padding: 3px 10px; line-height: 18px; white-space: nowrap; cursor: default; }
+[data-theme="fieldunit"] .fu-picker-row.is-checked { font-weight: 600; }
+[data-theme="fieldunit"] .fu-picker-row.is-disabled { color: #8A8C86; }
+[data-theme="fieldunit"] .fu-picker-row.is-hot {
+  background: #0B0C0B; color: var(--fu-lit); text-shadow: var(--fu-glow);
+}
+[data-theme="fieldunit"] .fu-picker.is-led { background: #060805; color: #9FE22E; font-family: var(--mono); font-size: 12px; }
+[data-theme="fieldunit"] .fu-picker.is-led .fu-picker-row.is-hot { background: #1B3510; color: #D9FF8A; }
+
+/* ── scrollbars, as the faders ───────────────────────────────────
+   The concept's "Fader slot" (the Scrollbars board). 98's pale thumb on a
+   pale dither was a shade off its track and hard to find. The lane is the
+   panel's steel with the faders' black groove down its middle, and the thumb
+   is their ribbed cap, ribs across the way it moves, pressed while held.
+   Square: app.css rounds every thumb, and the look's radius reset cannot
+   reach a pseudo-element. */
+[data-theme="fieldunit"] ::-webkit-scrollbar { width: 16px; height: 16px; }
+[data-theme="fieldunit"] ::-webkit-scrollbar-track { background-color: var(--bg); }
+[data-theme="fieldunit"] ::-webkit-scrollbar-track:vertical {
+  background-image: linear-gradient(90deg, rgba(0,0,0,0) calc(50% - 3px), #000000 calc(50% - 3px), #000000 calc(50% - 2px),
+    #121312 calc(50% - 2px), #121312 calc(50% + 3px), #FFFFFF calc(50% + 3px), #FFFFFF calc(50% + 4px), rgba(0,0,0,0) calc(50% + 4px));
+}
+[data-theme="fieldunit"] ::-webkit-scrollbar-track:horizontal {
+  background-image: linear-gradient(180deg, rgba(0,0,0,0) calc(50% - 3px), #000000 calc(50% - 3px), #000000 calc(50% - 2px),
+    #121312 calc(50% - 2px), #121312 calc(50% + 3px), #FFFFFF calc(50% + 3px), #FFFFFF calc(50% + 4px), rgba(0,0,0,0) calc(50% + 4px));
+}
+[data-theme="fieldunit"] ::-webkit-scrollbar-thumb { border: none; border-radius: 0; box-shadow: var(--fu-raised); }
+[data-theme="fieldunit"] ::-webkit-scrollbar-thumb:vertical { min-height: 28px; background: var(--fu-ribs); }
+[data-theme="fieldunit"] ::-webkit-scrollbar-thumb:horizontal {
+  min-width: 28px;
+  background:
+    linear-gradient(#55584F, #55584F) calc(50% - 4px) center / 1px 8px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) calc(50% - 3px) center / 1px 8px no-repeat,
+    linear-gradient(#55584F, #55584F) calc(50% + 0px) center / 1px 8px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) calc(50% + 1px) center / 1px 8px no-repeat,
+    linear-gradient(#55584F, #55584F) calc(50% + 4px) center / 1px 8px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) calc(50% + 5px) center / 1px 8px no-repeat,
+    #CFD0CB;
+}
+[data-theme="fieldunit"] ::-webkit-scrollbar-thumb:active { box-shadow: var(--fu-pressed); }
+[data-theme="fieldunit"] ::-webkit-scrollbar-corner { background: var(--bg); }
+
+/* ── the rail (Changes and Bots) ─────────────────────────────── */
+
+[data-theme="fieldunit"] .rail-item { border-left: none; color: #121312; }
+[data-theme="fieldunit"] .rail-item:hover { background: #E6E7E3; }
+[data-theme="fieldunit"] .rail-item.is-on { background: #CBCCC7; color: #121312; box-shadow: var(--fu-pressed); }
+[data-theme="fieldunit"] .rail-item small { color: #4C4F48; font-family: var(--mono); }
+
+/* ── tables: column heads are raised header buttons, as in 98's list views ── */
+
+[data-theme="fieldunit"] .grid th,
+[data-theme="fieldunit"] .bot-sim-row.is-head {
+  background: var(--bg); color: #121312; box-shadow: var(--fu-raised);
+  font-family: var(--fu-legend); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .grid td { color: #121312; }
+
+/* ── the Changes view ────────────────────────────────────────── */
+
+/* Each gun's list is printed out on continuous-feed paper: see "paper, plates
+   and screws" above, where .diff-weapon and its heading are drawn. */
+/* Picked for revert: a red tag on the row, the text stays ink. */
+[data-theme="fieldunit"] .diff-row.is-picked { background: #F6E4E1; box-shadow: inset 3px 0 0 #B8241A; }
+
+/* Warnings are printed tags too; the old dark red and amber panels become paper. */
+[data-theme="fieldunit"] .install-run-error {
+  background: #F6E4E1; border: 2px solid #B8241A; color: #5A120C;
+}
+[data-theme="fieldunit"] .recover-bar {
+  background: var(--fu-paper); color: #1A1A17; border-bottom: 1px solid #B8741A;
+}
+[data-theme="fieldunit"] .recover-bar b { color: #121312; }
+[data-theme="fieldunit"] .recover-bar .recover-when { color: #4C4F48; }
+[data-theme="fieldunit"] .recover-bar .recover-warn { background: #F6E4E1; border-color: #B8241A; color: #5A120C; }
+
+/* ── the Bots view ───────────────────────────────────────────── */
+
+[data-theme="fieldunit"] .bot-grid,
+[data-theme="fieldunit"] .bot-sim-table,
+[data-theme="fieldunit"] .bot-sim-arch { background: #FFFFFF; border: none; box-shadow: var(--fu-field); }
+[data-theme="fieldunit"] .bot-groups,
+[data-theme="fieldunit"] .bot-head {
+  background: var(--bg); color: #121312;
+  font-family: var(--fu-legend); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+[data-theme="fieldunit"] .bot-head { box-shadow: 0 1px 0 #8A8C86; }
+[data-theme="fieldunit"] .bot-group-h { border-bottom-color: #8A8C86; }
+/* A weapon class is a section head inside the list, a notch darker than the rows. */
+[data-theme="fieldunit"] .bot-class { background: #E4E5E1; color: #121312; }
+[data-theme="fieldunit"] .bot-class-name { font-family: var(--fu-legend); font-weight: 700; letter-spacing: 0.08em; }
+[data-theme="fieldunit"] .bot-chip { background: #E4E5E1; color: #3A3D38; box-shadow: var(--fu-thin); font-family: var(--mono); }
+/* Quality against par: a black groove, a tick at par, and the stretch from
+   par lit green (above) or red (below). */
+[data-theme="fieldunit"] .bot-qbar { background: #121312; box-shadow: inset 1px 1px 0 #000000, 0 1px 0 #FFFFFF; }
+[data-theme="fieldunit"] .bot-qbar::before { width: 2px; margin-left: -1px; background: #8A8C86; }
+[data-theme="fieldunit"] .bot-qbar i { top: 1px; bottom: 1px; }
+[data-theme="fieldunit"] .bot-good .bot-qbar i { background: #9FE22E; box-shadow: var(--fu-glow); }
+[data-theme="fieldunit"] .bot-bad .bot-qbar i { background: #E5372B; box-shadow: 0 0 2px rgba(229,55,43,0.6), 0 0 7px rgba(229,55,43,0.55); }
+[data-theme="fieldunit"] .bot-grid .is-explaining,
+[data-theme="fieldunit"] .bot-sim-row .is-explaining { background: #DCE8CC; }
+[data-theme="fieldunit"] .bot-excl-item { background: var(--bg); border: none; box-shadow: var(--fu-raised); color: #121312; }
+[data-theme="fieldunit"] .bot-excl-item:hover { color: #121312; background: #E2E3DF; }
+[data-theme="fieldunit"] .bot-excl-item.is-off { background: #F6E4E1; color: #5A120C; box-shadow: var(--fu-pressed); }
+/* The lobby-spread pairs as segmented LED bar graphs in a black window: the
+   pick lean on in phosphor, off in unlit grey segments. The key swatches in
+   the header wear the same segments on the same black. */
+[data-theme="fieldunit"] .bot-sim-pair { padding: 3px 4px; background: #121312; box-shadow: var(--fu-field); }
+[data-theme="fieldunit"] .bot-sim-pair .is-on,
+[data-theme="fieldunit"] .bot-sim-swatch.is-on {
+  background: repeating-linear-gradient(90deg, #9FE22E 0px, #9FE22E 4px, rgba(0,0,0,0) 4px, rgba(0,0,0,0) 6px) #121312;
+  filter: drop-shadow(0 0 2px rgba(159,226,46,0.8)) drop-shadow(0 0 6px rgba(159,226,46,0.45));
+}
+[data-theme="fieldunit"] .bot-sim-pair .is-off,
+[data-theme="fieldunit"] .bot-sim-swatch.is-off {
+  background: repeating-linear-gradient(90deg, #6E716A 0px, #6E716A 4px, rgba(0,0,0,0) 4px, rgba(0,0,0,0) 6px) #121312;
+}
+[data-theme="fieldunit"] .bot-sim-swatch { box-shadow: 0 0 0 2px #121312; }
+[data-theme="fieldunit"] .bot-deploy-log {
+  background: var(--fu-screen); color: #9FE22E; border: none; box-shadow: var(--fu-field);
+  text-shadow: var(--fu-glow-soft);
+}
+
+/* Calibration state: the plate keeps the chassis, the state tag carries the colour. */
+[data-theme="fieldunit"] .bot-status.is-stale,
+[data-theme="fieldunit"] .bot-status.is-foreign { background-color: #EFE3E0; border-color: #B8241A; }
+[data-theme="fieldunit"] .bot-status.is-stale .bot-settings,
+[data-theme="fieldunit"] .bot-status.is-foreign .bot-settings { border-top-color: #D9B8B3; }
+/* The calibration state is a lamp with its word: green when the table in the
+   game is this session's, amber when it is not yet (save, or calibrate), red
+   when it is another version's or another mod's. */
+[data-theme="fieldunit"] .bot-status {
+  background-color: #E4E5E1; border: 1px solid #8A8C86; box-shadow: inset 1px 1px 0 #FFFFFF, inset -1px -1px 0 #A9ABA5;
+}
+[data-theme="fieldunit"] .bot-state {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--fu-legend); font-size: 12px; letter-spacing: 0.12em;
+  background: #F1F2EE; border: none; box-shadow: var(--fu-thin); color: #121312;
+}
+[data-theme="fieldunit"] .bot-state::before {
+  content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%;
+  background: var(--fu-lamp-green);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-green);
+}
+[data-theme="fieldunit"] .bot-status.is-stale .bot-state::before,
+[data-theme="fieldunit"] .bot-status.is-foreign .bot-state::before {
+  background: var(--fu-lamp-red);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-red);
+}
+[data-theme="fieldunit"] .bot-status.is-unsaved .bot-state::before,
+[data-theme="fieldunit"] .bot-status.is-missing .bot-state::before,
+[data-theme="fieldunit"] .bot-status.is-unstamped .bot-state::before,
+[data-theme="fieldunit"] .bot-status.is-unknown .bot-state::before,
+[data-theme="fieldunit"] .bot-status.is-busy .bot-state::before {
+  background: var(--fu-lamp-amber);
+  box-shadow: 0 0 0 1px #121312, var(--fu-halo-amber);
+}
+[data-theme="fieldunit"] .bot-status.is-stale .bot-state,
+[data-theme="fieldunit"] .bot-status.is-foreign .bot-state { background: #F6E4E1; border-color: #B8241A; color: #5A120C; }
+[data-theme="fieldunit"] .bot-status.is-unsaved,
+[data-theme="fieldunit"] .bot-status.is-missing,
+[data-theme="fieldunit"] .bot-status.is-unstamped { background-color: #EEE7D8; border-color: #B8741A; }
+[data-theme="fieldunit"] .bot-status.is-unsaved .bot-settings,
+[data-theme="fieldunit"] .bot-status.is-missing .bot-settings,
+[data-theme="fieldunit"] .bot-status.is-unstamped .bot-settings { border-top-color: #D8C9A8; }
+[data-theme="fieldunit"] .bot-status.is-unsaved .bot-state,
+[data-theme="fieldunit"] .bot-status.is-missing .bot-state,
+[data-theme="fieldunit"] .bot-status.is-unstamped .bot-state,
+[data-theme="fieldunit"] .bot-status.is-unknown .bot-state,
+[data-theme="fieldunit"] .bot-status.is-busy .bot-state { background: #F1E3C8; border-color: #B8741A; color: #5C3A08; }

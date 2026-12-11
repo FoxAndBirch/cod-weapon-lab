@@ -1,0 +1,71 @@
+# Changelog: CoD Weapon Lab
+
+All notable player-facing changes to **CoD Weapon Lab** for Call of Duty: Modern Warfare 3 (Plutonium IW5).
+
+---
+
+## v1.0.3: Full Plutonium AK-74u & Intervention Support + Install View Fix
+
+### Plutonium-Added Weapons (AK-74u & Intervention)
+- **Full Stat Recovery & Editing:** Unmasks Plutonium's `plutonium_common_mp.ff` weapon and techset headers so **AK-74u (`iw5_ak74u_mp`)** and **Intervention (`iw5_cheytac_mp`)** import with all 772 weapon fields (including fire rate, clip size, ADS times, zoom FOV, recoil center speeds, and attachments `cheytacscope` and `cheytacscopevz`), with accurate ballistics charts and Bot Warfare Reborn calibration (`botcal.dat`).
+- **Mod Folder, Core Patch & Server Export:** In **Mod Folder** and **Server Export**, links edited AK-74u and Intervention definitions cleanly into `mods/<slug>/mod.ff` using references to Plutonium's models, animations, sounds, and effects. In **Core Patch** mode, patches `storage/iw5/zone/plutonium_common_mp.ff` in-place (with full SHA-256 backup and 1-click Uninstall restore, adding 0 entries to the map asset pool). Existing saved mods automatically backfill the previously missing fields without overwriting saved edits.
+- **3D Wireframe Preview Models:** Extracts the AK-74u (`weapon_ak74u_iw5`), Intervention (`weapon_cheytac_no_attach`), and CheyTac Scope (`weapon_cheytac_scope`) directly from Plutonium's zone so both guns render real 3D previews with mounted optics and attachments instead of placeholders.
+
+### Packaging & Install Dialog Polish
+- **Bundled `tools/iw5ff.py`:** Included `tools/iw5ff.py` inside the packaged `CodLab.exe` build, fixing the `No module named 'iw5ff'` error when opening the Install view or reading Plutonium's fastfiles.
+- **Cleaner Install Dialog:** Folded verbose build steps, stabilized the oscilloscope layout across delivery routes, surfaced install-protection status clearly with a quick unlock button, and eliminated phantom scrollbars when content fits.
+
+---
+
+## v1.0.2: Standalone Bot Calibration, Ballistics Fixes & Theme Polish
+
+### Standalone Bot Warfare Reborn Calibration
+- **Wired `botcal.dat` Generation Everywhere:** Mod Folder installs (`mods/<slug>/mod.ff`), Server Exports, and the Bots tab **Calibrate** button now automatically generate and verify `mods/<slug>/botcal.dat` (`BOTCAL-DATA 1`) on standalone PCs without needing a Bot Warfare source checkout.
+- **Persistent Calibration Settings & Honest Status:** Baseline (`relative`/`absolute`) and Pick Lean (`convergence`) now save per mod version, the Bots tab and top-bar dot read `botcal.dat` status accurately, false constant-drift warnings on standalone PCs are gone, and Uninstall cleanly removes `botcal.dat`.
+
+### Reliability, Security & Ballistics Fixes
+- **Ballistics & Lobby Sim Accuracy:** Fixed burst fire-rate TTK (`burstFireDelay`), multi-pellet shotgun STK/TTK (`shotCount`), ADS/hip spread scaling (`adsSpread`), bolt-action cycle timing (`rechamberTime`), Akimbo reload/sprint timers, and synced Lobby Sim loadout rank with Bot Warfare.
+- **Safer Installs & Startup:** Fixed frozen `--browser` / `--no-browser` startup when no console is attached, eliminated shutdown crash, prevented `.ff` imports from overwriting stock snapshots, added running-game checks and atomic backups/rollbacks for Mod Folder installs, and hardened mod import paths, slug validation, and UI HTML escaping.
+
+### UI & Performance Polish (Field Unit & Acid)
+- **Lower Idle GPU Usage:** Focus-gated continuous canvas/WebGL loops when the window is in the background, exposed Save and Graphs attachment/proficiency bars in Acid, and fixed live theme switching in Settings.
+
+---
+
+## v1.0.1: Bundled Fonts, Install Receipts & Smarter Game Detection
+
+### UI & Packaging Fixes
+- **Bundled Offline Web Fonts:** Included all 12 bundled `.woff2` web fonts inside the packaged `CodLab.exe` bundle and portable zip so the workbench renders with crisp, consistent typography completely offline.
+
+### Install Safety & Mod Discovery
+- **Cross-Workspace Install Receipt:** Writes a `.weaponlab-installed.json` receipt inside Plutonium's game storage folder on install (and clears it on uninstall) so a fresh or upgraded workspace detects active external or legacy core patches and never silently imports patched `common_mp.ff` / `patch_mp.ff` files as stock.
+- **Plutonium Mods Scanner:** Lists built `mods/*/mod.ff` fastfiles directly from Plutonium's `storage/iw5/mods/` folder in the UI for quick visibility of installed mods.
+
+### Game & Zone Detection Upgrades
+- **Steam Registry Discovery:** Automatically discovers Steam install folders and library paths from the Windows Registry (`SteamPath` / `InstallPath`) in addition to default install locations.
+- **Multi-Language Zone Support:** Detects non-English MW3 zone folders (supporting 11 common languages plus automatic discovery) and prefers folders that actually contain retail `common_mp.ff` / `patch_mp.ff` files.
+- **Clearer 64-Bit `iw5mp.exe` Guidance:** Displays plain-English instructions when pointed at Steam's 64-bit `iw5mp.exe` rebuild and points directly to Plutonium's configured 32-bit MW3 folder when detected.
+
+---
+
+## v1.0.0: Public Release (MW3 / Plutonium IW5)
+
+### Weapon Workbench & True-Engine Ballistics
+- **Visual Weapon Editor:** Browse, search, compare, and tune MW3 multiplayer weapons with clear side-by-side diffs against stock IW5 values.
+- **True-Engine Charts:** Real-time visualization of damage drop-off over distance, shots-to-kill, time-to-kill (TTK), fire rate, hip and ADS spread, recoil kick curves, reload timing, and attachment modifiers.
+- **Mod Versioning & Snapshots:** Save named mod snapshots, organize full weapon overhauls, and export/import clean mod configurations without touching retail game files.
+- **Standalone Lobby Simulator:** Preview bot loadouts, weapon distribution, and lobby personality rosters directly inside the app with zero external repository dependencies.
+
+### Clean, Reversible Mod Building & Companion Sync
+- **Per-Mod Bot Warfare Reborn Calibration (`botcal.dat`):** Every build automatically generates a `botcal.dat` calibration file alongside your mod (`mods/<slug>/botcal.dat`), allowing **Bot Warfare Reborn** bots to immediately adapt burst pacing, recoil control, and effective ranges to your custom weapons while vanilla MW3 stays on stock calibration.
+- **Two Safe Install Routes:**
+  - **Mod Folder (`mods/<slug>/mod.ff`):** Clean isolated mod folder loaded by Plutonium without altering base game files.
+  - **Core Patch (`patch_mp.ff`):** Optional backed-up patch install with SHA-256 hash verification and one-click stock restore.
+- **Built-In LAN Testing Shortcut:** Click **Launch MW3 (LAN)** directly from the app to test weapon changes safely offline without ever reading account tokens or writing to game memory.
+
+### Standalone Windows Packaging & Reliability
+- **Self-Contained Desktop App (`CodLab.exe`):** Ships with a lightweight native desktop window (with optional `--browser` mode), single-instance guard, clean `%LOCALAPPDATA%\CodLab\workspace` storage, and automatic crash logging to `%LOCALAPPDATA%\CodLab\logs\codlab.log`.
+- **Frozen Hot-Apply Support:** Live LAN tuning works seamlessly both from packaged `CodLab.exe` builds and from source (`python run.py`).
+- **Installer & Verification:** Ships as `CodLab-<ver>-Setup.exe`, `CodLab-<ver>-Portable.zip`, and `SHA256SUMS.txt` using OpenAssetTools (`Linker.exe` / `Unlinker.exe`, GPL-3.0).
+
+> **Game Scope Note:** CoD Weapon Lab v1.0 supports **Call of Duty: Modern Warfare 3 (Plutonium IW5)** exclusively.

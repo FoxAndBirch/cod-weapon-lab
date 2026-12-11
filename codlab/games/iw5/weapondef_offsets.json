@@ -1,0 +1,2239 @@
+{
+ "_source": "Offsets computed from OpenAssetTools' src/Common/Game/IW5/IW5_Assets.h (WeaponDef & WeaponCompleteDef, 32-bit MSVC layout). Regenerate with tools/gen_iw5_offsets.py.",
+ "completeDefSize": 184,
+ "completeFields": {
+  "adsDofEnd": {
+   "kind": "float",
+   "off": 164,
+   "type": "float"
+  },
+  "adsDofStart": {
+   "kind": "float",
+   "off": 160,
+   "type": "float"
+  },
+  "adsTransInTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 76,
+   "type": "int"
+  },
+  "adsTransOutTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 80,
+   "type": "int"
+  },
+  "adsViewKickCenterSpeed": {
+   "kind": "float",
+   "off": 108,
+   "type": "float"
+  },
+  "adsZoomFov": {
+   "kind": "float",
+   "off": 72,
+   "type": "float"
+  },
+  "altRaiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 124,
+   "type": "int"
+  },
+  "altRaiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 128,
+   "type": "int"
+  },
+  "clipSize": {
+   "kind": "int",
+   "off": 84,
+   "type": "int"
+  },
+  "dpadIconRatio": {
+   "enum": [
+    "1:1",
+    "2:1",
+    "4:1"
+   ],
+   "kind": "enum",
+   "off": 100,
+   "type": "weaponIconRatioType_t"
+  },
+  "dpadIconShowsAmmo": {
+   "kind": "bool",
+   "off": 182,
+   "type": "bool"
+  },
+  "dropAmmoMax": {
+   "kind": "int",
+   "off": 156,
+   "type": "int"
+  },
+  "enhanced": {
+   "kind": "bool",
+   "off": 181,
+   "type": "bool"
+  },
+  "fireTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 92,
+   "type": "int"
+  },
+  "fireTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 96,
+   "type": "int"
+  },
+  "firstRaiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 148,
+   "type": "int"
+  },
+  "firstRaiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 152,
+   "type": "int"
+  },
+  "hipViewKickCenterSpeed": {
+   "kind": "float",
+   "off": 112,
+   "type": "float"
+  },
+  "impactType": {
+   "enum": [
+    "none",
+    "bullet_small",
+    "bullet_large",
+    "bullet_ap",
+    "bullet_explode",
+    "shotgun",
+    "shotgun_explode",
+    "grenade_bounce",
+    "grenade_explode",
+    "rocket_explode",
+    "projectile_dud"
+   ],
+   "kind": "enum",
+   "off": 88,
+   "type": "ImpactType"
+  },
+  "motionTracker": {
+   "kind": "bool",
+   "off": 180,
+   "type": "bool"
+  },
+  "penetrateMultiplier": {
+   "kind": "float",
+   "off": 104,
+   "type": "float"
+  }
+ },
+ "fields": {
+  "accuracy": {
+   "kind": "float",
+   "off": 1592,
+   "type": "float"
+  },
+  "activeReticleType": {
+   "enum": [
+    "None",
+    "Pip-On-A-Stick",
+    "Bouncing diamond"
+   ],
+   "kind": "enum",
+   "off": 316,
+   "type": "activeReticleType_t"
+  },
+  "adsAimPitch": {
+   "kind": "float",
+   "off": 1400,
+   "type": "float"
+  },
+  "adsBobFactor": {
+   "kind": "float",
+   "off": 1056,
+   "type": "float"
+  },
+  "adsCrosshairInFrac": {
+   "kind": "float",
+   "off": 1404,
+   "type": "float"
+  },
+  "adsCrosshairOutFrac": {
+   "kind": "float",
+   "off": 1408,
+   "type": "float"
+  },
+  "adsFire": {
+   "kind": "bool",
+   "off": 1916,
+   "type": "bool"
+  },
+  "adsGunKickAccel": {
+   "kind": "float",
+   "off": 1436,
+   "type": "float"
+  },
+  "adsGunKickPitchMax": {
+   "kind": "float",
+   "off": 1424,
+   "type": "float"
+  },
+  "adsGunKickPitchMin": {
+   "kind": "float",
+   "off": 1420,
+   "type": "float"
+  },
+  "adsGunKickReducedKickBullets": {
+   "kind": "int",
+   "off": 1412,
+   "type": "int"
+  },
+  "adsGunKickReducedKickPercent": {
+   "kind": "float",
+   "off": 1416,
+   "type": "float"
+  },
+  "adsGunKickSpeedDecay": {
+   "kind": "float",
+   "off": 1444,
+   "type": "float"
+  },
+  "adsGunKickSpeedMax": {
+   "kind": "float",
+   "off": 1440,
+   "type": "float"
+  },
+  "adsGunKickStaticDecay": {
+   "kind": "float",
+   "off": 1448,
+   "type": "float"
+  },
+  "adsGunKickYawMax": {
+   "kind": "float",
+   "off": 1432,
+   "type": "float"
+  },
+  "adsGunKickYawMin": {
+   "kind": "float",
+   "off": 1428,
+   "type": "float"
+  },
+  "adsIdleAmount": {
+   "kind": "float",
+   "off": 1116,
+   "type": "float"
+  },
+  "adsIdleLerpStartTime": {
+   "kind": "float",
+   "off": 1148,
+   "type": "float"
+  },
+  "adsIdleLerpTime": {
+   "kind": "float",
+   "off": 1152,
+   "type": "float"
+  },
+  "adsIdleSpeed": {
+   "kind": "float",
+   "off": 1124,
+   "type": "float"
+  },
+  "adsMoveSpeedScale": {
+   "kind": "float",
+   "off": 1000,
+   "type": "float"
+  },
+  "adsOverlayHeight": {
+   "kind": "float",
+   "off": 1040,
+   "type": "float"
+  },
+  "adsOverlayHeightSplitscreen": {
+   "kind": "float",
+   "off": 1048,
+   "type": "float"
+  },
+  "adsOverlayInterface": {
+   "enum": [
+    "None",
+    "Javelin",
+    "Turret Scope"
+   ],
+   "kind": "enum",
+   "off": 1052,
+   "type": "WeapOverlayInterface_t"
+  },
+  "adsOverlayReticle": {
+   "enum": [
+    "none",
+    "crosshair"
+   ],
+   "kind": "enum",
+   "off": 1032,
+   "type": "weapOverlayReticle_t"
+  },
+  "adsOverlayWidth": {
+   "kind": "float",
+   "off": 1036,
+   "type": "float"
+  },
+  "adsOverlayWidthSplitscreen": {
+   "kind": "float",
+   "off": 1044,
+   "type": "float"
+  },
+  "adsReloadTransTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 1572,
+   "type": "int"
+  },
+  "adsSpread": {
+   "kind": "float",
+   "off": 1476,
+   "type": "float"
+  },
+  "adsSwayHorizScale": {
+   "kind": "float",
+   "off": 1200,
+   "type": "float"
+  },
+  "adsSwayLerpSpeed": {
+   "kind": "float",
+   "off": 1188,
+   "type": "float"
+  },
+  "adsSwayMaxAngle": {
+   "kind": "float",
+   "off": 1184,
+   "type": "float"
+  },
+  "adsSwayPitchScale": {
+   "kind": "float",
+   "off": 1192,
+   "type": "float"
+  },
+  "adsSwayVertScale": {
+   "kind": "float",
+   "off": 1204,
+   "type": "float"
+  },
+  "adsSwayYawScale": {
+   "kind": "float",
+   "off": 1196,
+   "type": "float"
+  },
+  "adsViewBobMult": {
+   "kind": "float",
+   "off": 1060,
+   "type": "float"
+  },
+  "adsViewErrorMax": {
+   "kind": "float",
+   "off": 1212,
+   "type": "float"
+  },
+  "adsViewErrorMin": {
+   "kind": "float",
+   "off": 1208,
+   "type": "float"
+  },
+  "adsViewKickPitchMax": {
+   "kind": "float",
+   "off": 1456,
+   "type": "float"
+  },
+  "adsViewKickPitchMin": {
+   "kind": "float",
+   "off": 1452,
+   "type": "float"
+  },
+  "adsViewKickYawMax": {
+   "kind": "float",
+   "off": 1464,
+   "type": "float"
+  },
+  "adsViewKickYawMin": {
+   "kind": "float",
+   "off": 1460,
+   "type": "float"
+  },
+  "adsZoomInFrac": {
+   "kind": "float",
+   "off": 1008,
+   "type": "float"
+  },
+  "adsZoomOutFrac": {
+   "kind": "float",
+   "off": 1012,
+   "type": "float"
+  },
+  "aiSpread": {
+   "kind": "float",
+   "off": 1596,
+   "type": "float"
+  },
+  "aifuseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 740,
+   "type": "int"
+  },
+  "aifuseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 936,
+   "type": "int"
+  },
+  "aimAssistRange": {
+   "kind": "float",
+   "off": 980,
+   "type": "float"
+  },
+  "aimAssistRangeAds": {
+   "kind": "float",
+   "off": 984,
+   "type": "float"
+  },
+  "aimDownSight": {
+   "kind": "bool",
+   "off": 1908,
+   "type": "bool"
+  },
+  "aimPadding": {
+   "kind": "float",
+   "off": 988,
+   "type": "float"
+  },
+  "altDropTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 664,
+   "type": "int"
+  },
+  "altDropTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 860,
+   "type": "int"
+  },
+  "altModeSameWeapon": {
+   "kind": "bool",
+   "off": 1941,
+   "type": "bool"
+  },
+  "ammoCounterClip": {
+   "enum": [
+    "None",
+    "Magazine",
+    "ShortMagazine",
+    "Shotgun",
+    "Rocket",
+    "Beltfed",
+    "AltWeapon"
+   ],
+   "kind": "enum",
+   "off": 524,
+   "type": "ammoCounterClipType_t"
+  },
+  "ammoCounterIconRatio": {
+   "enum": [
+    "1:1",
+    "2:1",
+    "4:1"
+   ],
+   "kind": "enum",
+   "off": 520,
+   "type": "weaponIconRatioType_t"
+  },
+  "ammoDropClipPercentMax": {
+   "kind": "int",
+   "off": 1244,
+   "type": "int"
+  },
+  "ammoDropClipPercentMin": {
+   "kind": "int",
+   "off": 1240,
+   "type": "int"
+  },
+  "animHorRotateInc": {
+   "kind": "float",
+   "off": 1636,
+   "type": "float"
+  },
+  "armorPiercing": {
+   "kind": "bool",
+   "off": 1906,
+   "type": "bool"
+  },
+  "autoAimRange": {
+   "kind": "float",
+   "off": 976,
+   "type": "float"
+  },
+  "avoidDropCleanup": {
+   "kind": "bool",
+   "off": 1902,
+   "type": "bool"
+  },
+  "bBulletExplosiveDamage": {
+   "kind": "bool",
+   "off": 1912,
+   "type": "bool"
+  },
+  "bigExplosion": {
+   "kind": "bool",
+   "off": 1900,
+   "type": "bool"
+  },
+  "blastBackTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 752,
+   "type": "int"
+  },
+  "blastBackTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 948,
+   "type": "int"
+  },
+  "blastFrontTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 744,
+   "type": "int"
+  },
+  "blastFrontTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 940,
+   "type": "int"
+  },
+  "blastLeftTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 756,
+   "type": "int"
+  },
+  "blastLeftTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 952,
+   "type": "int"
+  },
+  "blastRightTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 748,
+   "type": "int"
+  },
+  "blastRightTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 944,
+   "type": "int"
+  },
+  "blocksProne": {
+   "kind": "bool",
+   "off": 1926,
+   "type": "bool"
+  },
+  "boltAction": {
+   "kind": "bool",
+   "off": 1907,
+   "type": "bool"
+  },
+  "bottomArc": {
+   "kind": "float",
+   "off": 1588,
+   "type": "float"
+  },
+  "breachRaiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 676,
+   "type": "int"
+  },
+  "breachRaiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 872,
+   "type": "int"
+  },
+  "bulletExplDmgMult": {
+   "kind": "float",
+   "off": 1268,
+   "type": "float"
+  },
+  "bulletExplRadiusMult": {
+   "kind": "float",
+   "off": 1272,
+   "type": "float"
+  },
+  "canHoldBreath": {
+   "kind": "bool",
+   "off": 1909,
+   "type": "bool"
+  },
+  "canVariableZoom": {
+   "kind": "bool",
+   "off": 1910,
+   "type": "bool"
+  },
+  "cancelAutoHolsterWhenEmpty": {
+   "kind": "bool",
+   "off": 1917,
+   "type": "bool"
+  },
+  "clipOnly": {
+   "kind": "bool",
+   "off": 1914,
+   "type": "bool"
+  },
+  "cookOffHold": {
+   "kind": "bool",
+   "off": 1913,
+   "type": "bool"
+  },
+  "crosshairColorChange": {
+   "kind": "bool",
+   "off": 1904,
+   "type": "bool"
+  },
+  "damage": {
+   "kind": "int",
+   "off": 568,
+   "type": "int"
+  },
+  "damageConeAngle": {
+   "kind": "float",
+   "off": 1264,
+   "type": "float"
+  },
+  "destabilizationCurvatureMax": {
+   "kind": "float",
+   "off": 1712,
+   "type": "float"
+  },
+  "destabilizationRateTime": {
+   "kind": "float",
+   "off": 1708,
+   "type": "float"
+  },
+  "destabilizeDistance": {
+   "kind": "int",
+   "off": 1716,
+   "type": "int"
+  },
+  "detonateDelay": {
+   "kind": "float_seconds_stored_ms",
+   "off": 596,
+   "type": "int"
+  },
+  "detonateDelayAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 792,
+   "type": "int"
+  },
+  "detonateTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 616,
+   "type": "int"
+  },
+  "detonateTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 812,
+   "type": "int"
+  },
+  "disableFiring": {
+   "kind": "bool",
+   "off": 1935,
+   "type": "bool"
+  },
+  "disableSwitchToWhenEmpty": {
+   "kind": "bool",
+   "off": 1918,
+   "type": "bool"
+  },
+  "doNotAllowAttachmentsToOverrideSpread": {
+   "kind": "bool",
+   "off": 1947,
+   "type": "bool"
+  },
+  "dropAmmoMin": {
+   "kind": "int",
+   "off": 1236,
+   "type": "int"
+  },
+  "dropTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 656,
+   "type": "int"
+  },
+  "dropTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 852,
+   "type": "int"
+  },
+  "dualWieldViewModelOffset": {
+   "kind": "float",
+   "off": 1220,
+   "type": "float"
+  },
+  "duckedMoveF": {
+   "kind": "float",
+   "off": 380,
+   "type": "float"
+  },
+  "duckedMoveMinSpeed": {
+   "kind": "float",
+   "off": 452,
+   "type": "float"
+  },
+  "duckedMoveR": {
+   "kind": "float",
+   "off": 384,
+   "type": "float"
+  },
+  "duckedMoveU": {
+   "kind": "float",
+   "off": 388,
+   "type": "float"
+  },
+  "duckedOfsF": {
+   "kind": "float",
+   "off": 368,
+   "type": "float"
+  },
+  "duckedOfsR": {
+   "kind": "float",
+   "off": 372,
+   "type": "float"
+  },
+  "duckedOfsU": {
+   "kind": "float",
+   "off": 376,
+   "type": "float"
+  },
+  "duckedRotMinSpeed": {
+   "kind": "float",
+   "off": 472,
+   "type": "float"
+  },
+  "duckedRotP": {
+   "kind": "float",
+   "off": 392,
+   "type": "float"
+  },
+  "duckedRotR": {
+   "kind": "float",
+   "off": 400,
+   "type": "float"
+  },
+  "duckedRotY": {
+   "kind": "float",
+   "off": 396,
+   "type": "float"
+  },
+  "emptyDropTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 684,
+   "type": "int"
+  },
+  "emptyDropTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 880,
+   "type": "int"
+  },
+  "emptyRaiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 680,
+   "type": "int"
+  },
+  "emptyRaiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 876,
+   "type": "int"
+  },
+  "enemyCrosshairRange": {
+   "kind": "float",
+   "off": 992,
+   "type": "float"
+  },
+  "explosionInnerDamage": {
+   "kind": "int",
+   "off": 1256,
+   "type": "int"
+  },
+  "explosionOuterDamage": {
+   "kind": "int",
+   "off": 1260,
+   "type": "int"
+  },
+  "explosionRadius": {
+   "kind": "int",
+   "off": 1248,
+   "type": "int"
+  },
+  "explosionRadiusMin": {
+   "kind": "int",
+   "off": 1252,
+   "type": "int"
+  },
+  "fightDist": {
+   "kind": "float",
+   "off": 1544,
+   "type": "float"
+  },
+  "fireDelay": {
+   "kind": "float_seconds_stored_ms",
+   "off": 584,
+   "type": "int"
+  },
+  "fireDelayAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 780,
+   "type": "int"
+  },
+  "fireInterruptableTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 776,
+   "type": "int"
+  },
+  "fireInterruptableTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 972,
+   "type": "int"
+  },
+  "fireType": {
+   "enum": [
+    "Full Auto",
+    "Single Shot",
+    "2-Round Burst",
+    "3-Round Burst",
+    "4-Round Burst",
+    "Double Barrel"
+   ],
+   "kind": "enum",
+   "off": 60,
+   "type": "weapFireType_t"
+  },
+  "firstRaiseInterruptableTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 764,
+   "type": "int"
+  },
+  "firstRaiseInterruptableTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 960,
+   "type": "int"
+  },
+  "flipKillIcon": {
+   "kind": "bool",
+   "off": 1923,
+   "type": "bool"
+  },
+  "freezeMovementWhenFiring": {
+   "kind": "bool",
+   "off": 1939,
+   "type": "bool"
+  },
+  "fuseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 736,
+   "type": "int"
+  },
+  "fuseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 932,
+   "type": "int"
+  },
+  "guidedMissileType": {
+   "enum": [
+    "None",
+    "Sidewinder",
+    "Hellfire",
+    "Javelin"
+   ],
+   "kind": "enum",
+   "off": 1380,
+   "type": "guidedMissileType_t"
+  },
+  "gunMaxPitch": {
+   "kind": "float",
+   "off": 1140,
+   "type": "float"
+  },
+  "gunMaxYaw": {
+   "kind": "float",
+   "off": 1144,
+   "type": "float"
+  },
+  "hasDetonator": {
+   "kind": "bool",
+   "off": 1934,
+   "type": "bool"
+  },
+  "hipGunKickAccel": {
+   "kind": "float",
+   "off": 1504,
+   "type": "float"
+  },
+  "hipGunKickPitchMax": {
+   "kind": "float",
+   "off": 1492,
+   "type": "float"
+  },
+  "hipGunKickPitchMin": {
+   "kind": "float",
+   "off": 1488,
+   "type": "float"
+  },
+  "hipGunKickReducedKickBullets": {
+   "kind": "int",
+   "off": 1480,
+   "type": "int"
+  },
+  "hipGunKickReducedKickPercent": {
+   "kind": "float",
+   "off": 1484,
+   "type": "float"
+  },
+  "hipGunKickSpeedDecay": {
+   "kind": "float",
+   "off": 1512,
+   "type": "float"
+  },
+  "hipGunKickSpeedMax": {
+   "kind": "float",
+   "off": 1508,
+   "type": "float"
+  },
+  "hipGunKickStaticDecay": {
+   "kind": "float",
+   "off": 1516,
+   "type": "float"
+  },
+  "hipGunKickYawMax": {
+   "kind": "float",
+   "off": 1500,
+   "type": "float"
+  },
+  "hipGunKickYawMin": {
+   "kind": "float",
+   "off": 1496,
+   "type": "float"
+  },
+  "hipIdleAmount": {
+   "kind": "float",
+   "off": 1120,
+   "type": "float"
+  },
+  "hipIdleSpeed": {
+   "kind": "float",
+   "off": 1128,
+   "type": "float"
+  },
+  "hipReticleSidePos": {
+   "kind": "float",
+   "off": 1112,
+   "type": "float"
+  },
+  "hipSpreadDecayRate": {
+   "kind": "float",
+   "off": 1088,
+   "type": "float"
+  },
+  "hipSpreadDuckedDecay": {
+   "kind": "float",
+   "off": 1104,
+   "type": "float"
+  },
+  "hipSpreadDuckedMax": {
+   "kind": "float",
+   "off": 1080,
+   "type": "float"
+  },
+  "hipSpreadDuckedMin": {
+   "kind": "float",
+   "off": 1068,
+   "type": "float"
+  },
+  "hipSpreadFireAdd": {
+   "kind": "float",
+   "off": 1092,
+   "type": "float"
+  },
+  "hipSpreadMax": {
+   "kind": "float",
+   "off": 1076,
+   "type": "float"
+  },
+  "hipSpreadMoveAdd": {
+   "kind": "float",
+   "off": 1100,
+   "type": "float"
+  },
+  "hipSpreadProneDecay": {
+   "kind": "float",
+   "off": 1108,
+   "type": "float"
+  },
+  "hipSpreadProneMax": {
+   "kind": "float",
+   "off": 1084,
+   "type": "float"
+  },
+  "hipSpreadProneMin": {
+   "kind": "float",
+   "off": 1072,
+   "type": "float"
+  },
+  "hipSpreadStandMin": {
+   "kind": "float",
+   "off": 1064,
+   "type": "float"
+  },
+  "hipSpreadTurnAdd": {
+   "kind": "float",
+   "off": 1096,
+   "type": "float"
+  },
+  "hipViewKickPitchMax": {
+   "kind": "float",
+   "off": 1524,
+   "type": "float"
+  },
+  "hipViewKickPitchMin": {
+   "kind": "float",
+   "off": 1520,
+   "type": "float"
+  },
+  "hipViewKickYawMax": {
+   "kind": "float",
+   "off": 1532,
+   "type": "float"
+  },
+  "hipViewKickYawMin": {
+   "kind": "float",
+   "off": 1528,
+   "type": "float"
+  },
+  "holdButtonToThrow": {
+   "kind": "bool",
+   "off": 1938,
+   "type": "bool"
+  },
+  "holdFireTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 612,
+   "type": "int"
+  },
+  "holdFireTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 808,
+   "type": "int"
+  },
+  "horizViewJitter": {
+   "kind": "float",
+   "off": 1660,
+   "type": "float"
+  },
+  "hudIconRatio": {
+   "enum": [
+    "1:1",
+    "2:1",
+    "4:1"
+   ],
+   "kind": "enum",
+   "off": 504,
+   "type": "weaponIconRatioType_t"
+  },
+  "idleCrouchFactor": {
+   "kind": "float",
+   "off": 1132,
+   "type": "float"
+  },
+  "idleProneFactor": {
+   "kind": "float",
+   "off": 1136,
+   "type": "float"
+  },
+  "inheritsPerks": {
+   "kind": "bool",
+   "off": 1903,
+   "type": "bool"
+  },
+  "inventoryType": {
+   "enum": [
+    "primary",
+    "offhand",
+    "item",
+    "altmode",
+    "exclusive",
+    "scavenger"
+   ],
+   "kind": "enum",
+   "off": 56,
+   "type": "weapInventoryType_t"
+  },
+  "isAirburstWeapon": {
+   "kind": "bool",
+   "off": 1899,
+   "type": "bool"
+  },
+  "isRollingGrenade": {
+   "kind": "bool",
+   "off": 1928,
+   "type": "bool"
+  },
+  "killIconRatio": {
+   "enum": [
+    "1:1",
+    "2:1",
+    "4:1"
+   ],
+   "kind": "enum",
+   "off": 1224,
+   "type": "weaponIconRatioType_t"
+  },
+  "laserSightDuringNightvision": {
+   "kind": "bool",
+   "off": 1920,
+   "type": "bool"
+  },
+  "leftArc": {
+   "kind": "float",
+   "off": 1576,
+   "type": "float"
+  },
+  "lockonSupported": {
+   "kind": "bool",
+   "off": 1897,
+   "type": "bool"
+  },
+  "lowAmmoWarningThreshold": {
+   "kind": "float",
+   "off": 1332,
+   "type": "float"
+  },
+  "markableViewmodel": {
+   "kind": "bool",
+   "off": 1921,
+   "type": "bool"
+  },
+  "maxAmmo": {
+   "kind": "int",
+   "off": 548,
+   "type": "int"
+  },
+  "maxDamageRange": {
+   "kind": "float",
+   "off": 1700,
+   "type": "float"
+  },
+  "maxDist": {
+   "kind": "float",
+   "off": 1548,
+   "type": "float"
+  },
+  "maxHorTurnSpeed": {
+   "kind": "float",
+   "off": 1616,
+   "type": "float"
+  },
+  "maxRange": {
+   "kind": "float",
+   "off": 1632,
+   "type": "float"
+  },
+  "maxSteeringAccel": {
+   "kind": "float",
+   "off": 1384,
+   "type": "float"
+  },
+  "maxVertTurnSpeed": {
+   "kind": "float",
+   "off": 1612,
+   "type": "float"
+  },
+  "meleeChargeDelay": {
+   "kind": "float_seconds_stored_ms",
+   "off": 592,
+   "type": "int"
+  },
+  "meleeChargeDelayAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 788,
+   "type": "int"
+  },
+  "meleeChargeTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 624,
+   "type": "int"
+  },
+  "meleeChargeTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 820,
+   "type": "int"
+  },
+  "meleeDamage": {
+   "kind": "int",
+   "off": 576,
+   "type": "int"
+  },
+  "meleeDelay": {
+   "kind": "float_seconds_stored_ms",
+   "off": 588,
+   "type": "int"
+  },
+  "meleeDelayAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 784,
+   "type": "int"
+  },
+  "meleeTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 620,
+   "type": "int"
+  },
+  "meleeTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 816,
+   "type": "int"
+  },
+  "minDamage": {
+   "kind": "int",
+   "off": 1692,
+   "type": "int"
+  },
+  "minDamageRange": {
+   "kind": "float",
+   "off": 1704,
+   "type": "float"
+  },
+  "minHorTurnSpeed": {
+   "kind": "float",
+   "off": 1608,
+   "type": "float"
+  },
+  "minPlayerDamage": {
+   "kind": "int",
+   "off": 1696,
+   "type": "int"
+  },
+  "minVertTurnSpeed": {
+   "kind": "float",
+   "off": 1604,
+   "type": "float"
+  },
+  "missileConeSoundCrossfadeBottomSize": {
+   "kind": "float",
+   "off": 1892,
+   "type": "float"
+  },
+  "missileConeSoundCrossfadeEnabled": {
+   "kind": "bool",
+   "off": 1945,
+   "type": "bool"
+  },
+  "missileConeSoundCrossfadeTopSize": {
+   "kind": "float",
+   "off": 1888,
+   "type": "float"
+  },
+  "missileConeSoundEnabled": {
+   "kind": "bool",
+   "off": 1943,
+   "type": "bool"
+  },
+  "missileConeSoundHeight": {
+   "kind": "float",
+   "off": 1852,
+   "type": "float"
+  },
+  "missileConeSoundOriginOffset": {
+   "kind": "float",
+   "off": 1856,
+   "type": "float"
+  },
+  "missileConeSoundPitchAtBottom": {
+   "kind": "float",
+   "off": 1876,
+   "type": "float"
+  },
+  "missileConeSoundPitchAtTop": {
+   "kind": "float",
+   "off": 1872,
+   "type": "float"
+  },
+  "missileConeSoundPitchBottomSize": {
+   "kind": "float",
+   "off": 1884,
+   "type": "float"
+  },
+  "missileConeSoundPitchTopSize": {
+   "kind": "float",
+   "off": 1880,
+   "type": "float"
+  },
+  "missileConeSoundPitchshiftEnabled": {
+   "kind": "bool",
+   "off": 1944,
+   "type": "bool"
+  },
+  "missileConeSoundRadiusAtBase": {
+   "kind": "float",
+   "off": 1848,
+   "type": "float"
+  },
+  "missileConeSoundRadiusAtTop": {
+   "kind": "float",
+   "off": 1844,
+   "type": "float"
+  },
+  "missileConeSoundVolumescaleAtCore": {
+   "kind": "float",
+   "off": 1860,
+   "type": "float"
+  },
+  "missileConeSoundVolumescaleAtEdge": {
+   "kind": "float",
+   "off": 1864,
+   "type": "float"
+  },
+  "missileConeSoundVolumescaleCoreSize": {
+   "kind": "float",
+   "off": 1868,
+   "type": "float"
+  },
+  "moveSpeedScale": {
+   "kind": "float",
+   "off": 996,
+   "type": "float"
+  },
+  "nightVisionRemoveTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 724,
+   "type": "int"
+  },
+  "nightVisionRemoveTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 920,
+   "type": "int"
+  },
+  "nightVisionRemoveTimeFadeInStart": {
+   "kind": "float_seconds_stored_ms",
+   "off": 732,
+   "type": "int"
+  },
+  "nightVisionRemoveTimeFadeInStartAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 928,
+   "type": "int"
+  },
+  "nightVisionRemoveTimePowerDown": {
+   "kind": "float_seconds_stored_ms",
+   "off": 728,
+   "type": "int"
+  },
+  "nightVisionRemoveTimePowerDownAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 924,
+   "type": "int"
+  },
+  "nightVisionWearTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 712,
+   "type": "int"
+  },
+  "nightVisionWearTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 908,
+   "type": "int"
+  },
+  "nightVisionWearTimeFadeOutEnd": {
+   "kind": "float_seconds_stored_ms",
+   "off": 716,
+   "type": "int"
+  },
+  "nightVisionWearTimeFadeOutEndAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 912,
+   "type": "int"
+  },
+  "nightVisionWearTimePowerUp": {
+   "kind": "float_seconds_stored_ms",
+   "off": 720,
+   "type": "int"
+  },
+  "nightVisionWearTimePowerUpAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 916,
+   "type": "int"
+  },
+  "noAdsWhenMagEmpty": {
+   "kind": "bool",
+   "off": 1901,
+   "type": "bool"
+  },
+  "noAmmoPickup": {
+   "kind": "bool",
+   "off": 1915,
+   "type": "bool"
+  },
+  "noDualWield": {
+   "kind": "bool",
+   "off": 1922,
+   "type": "bool"
+  },
+  "noPartialReload": {
+   "kind": "bool",
+   "off": 1924,
+   "type": "bool"
+  },
+  "offhandClass": {
+   "enum": [
+    "None",
+    "Frag Grenade",
+    "Smoke Grenade",
+    "Flash Grenade",
+    "Throwing Knife",
+    "Other"
+   ],
+   "kind": "enum",
+   "off": 64,
+   "type": "OffhandClass"
+  },
+  "offhandHoldIsCancelable": {
+   "kind": "bool",
+   "off": 1946,
+   "type": "bool"
+  },
+  "penetrateType": {
+   "enum": [
+    "none",
+    "small",
+    "medium",
+    "large"
+   ],
+   "kind": "enum",
+   "off": 52,
+   "type": "PenetrateType"
+  },
+  "pickupIconRatio": {
+   "enum": [
+    "1:1",
+    "2:1",
+    "4:1"
+   ],
+   "kind": "enum",
+   "off": 512,
+   "type": "weaponIconRatioType_t"
+  },
+  "pitchConvergenceTime": {
+   "kind": "float",
+   "off": 1620,
+   "type": "float"
+  },
+  "playerAnimType": {
+   "enum": [
+    "none",
+    "other",
+    "pistol",
+    "smg",
+    "autorifle",
+    "mg",
+    "sniper",
+    "rocketlauncher",
+    "explosive",
+    "grenade",
+    "turret",
+    "c4",
+    "m203",
+    "hold",
+    "briefcase",
+    "riotshield",
+    "laptop",
+    "throwingknife"
+   ],
+   "kind": "enum",
+   "off": 40,
+   "type": "int"
+  },
+  "playerDamage": {
+   "kind": "int",
+   "off": 572,
+   "type": "int"
+  },
+  "playerPositionDist": {
+   "kind": "float",
+   "off": 1640,
+   "type": "float"
+  },
+  "playerSpread": {
+   "kind": "float",
+   "off": 1600,
+   "type": "float"
+  },
+  "posMoveRate": {
+   "kind": "float",
+   "off": 440,
+   "type": "float"
+  },
+  "posProneMoveRate": {
+   "kind": "float",
+   "off": 444,
+   "type": "float"
+  },
+  "posProneRotRate": {
+   "kind": "float",
+   "off": 464,
+   "type": "float"
+  },
+  "posRotRate": {
+   "kind": "float",
+   "off": 460,
+   "type": "float"
+  },
+  "projExplosionEffectForceNormalUp": {
+   "kind": "bool",
+   "off": 1929,
+   "type": "bool"
+  },
+  "projExplosionType": {
+   "enum": [
+    "grenade",
+    "rocket",
+    "flashbang",
+    "none",
+    "dud",
+    "smoke",
+    "heavy explosive"
+   ],
+   "kind": "enum",
+   "off": 1308,
+   "type": "weapProjExposion_t"
+  },
+  "projIgnitionDelay": {
+   "kind": "int",
+   "off": 1388,
+   "type": "int"
+  },
+  "projImpactExplode": {
+   "kind": "bool",
+   "off": 1930,
+   "type": "bool"
+  },
+  "projectileActivateDist": {
+   "kind": "int",
+   "off": 1288,
+   "type": "int"
+  },
+  "projectileBlue": {
+   "kind": "float",
+   "off": 1376,
+   "type": "float"
+  },
+  "projectileCurvature": {
+   "kind": "float",
+   "off": 1300,
+   "type": "float"
+  },
+  "projectileGreen": {
+   "kind": "float",
+   "off": 1372,
+   "type": "float"
+  },
+  "projectileLifetime": {
+   "kind": "float",
+   "off": 1292,
+   "type": "float"
+  },
+  "projectileRed": {
+   "kind": "float",
+   "off": 1368,
+   "type": "float"
+  },
+  "projectileSpeed": {
+   "kind": "int",
+   "off": 1276,
+   "type": "int"
+  },
+  "projectileSpeedForward": {
+   "kind": "int",
+   "off": 1284,
+   "type": "int"
+  },
+  "projectileSpeedUp": {
+   "kind": "int",
+   "off": 1280,
+   "type": "int"
+  },
+  "proneMoveF": {
+   "kind": "float",
+   "off": 416,
+   "type": "float"
+  },
+  "proneMoveMinSpeed": {
+   "kind": "float",
+   "off": 456,
+   "type": "float"
+  },
+  "proneMoveR": {
+   "kind": "float",
+   "off": 420,
+   "type": "float"
+  },
+  "proneMoveU": {
+   "kind": "float",
+   "off": 424,
+   "type": "float"
+  },
+  "proneOfsF": {
+   "kind": "float",
+   "off": 404,
+   "type": "float"
+  },
+  "proneOfsR": {
+   "kind": "float",
+   "off": 408,
+   "type": "float"
+  },
+  "proneOfsU": {
+   "kind": "float",
+   "off": 412,
+   "type": "float"
+  },
+  "proneRotMinSpeed": {
+   "kind": "float",
+   "off": 476,
+   "type": "float"
+  },
+  "proneRotP": {
+   "kind": "float",
+   "off": 428,
+   "type": "float"
+  },
+  "proneRotR": {
+   "kind": "float",
+   "off": 436,
+   "type": "float"
+  },
+  "proneRotY": {
+   "kind": "float",
+   "off": 432,
+   "type": "float"
+  },
+  "quickDropTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 668,
+   "type": "int"
+  },
+  "quickDropTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 864,
+   "type": "int"
+  },
+  "quickRaiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 672,
+   "type": "int"
+  },
+  "quickRaiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 868,
+   "type": "int"
+  },
+  "raiseInterruptableTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 760,
+   "type": "int"
+  },
+  "raiseInterruptableTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 956,
+   "type": "int"
+  },
+  "raiseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 660,
+   "type": "int"
+  },
+  "raiseTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 856,
+   "type": "int"
+  },
+  "rechamberBoltTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 608,
+   "type": "int"
+  },
+  "rechamberBoltTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 804,
+   "type": "int"
+  },
+  "rechamberTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 600,
+   "type": "int"
+  },
+  "rechamberTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 796,
+   "type": "int"
+  },
+  "rechamberTimeOneHanded": {
+   "kind": "float_seconds_stored_ms",
+   "off": 604,
+   "type": "int"
+  },
+  "rechamberTimeOneHandedAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 800,
+   "type": "int"
+  },
+  "rechamberWhileAds": {
+   "kind": "bool",
+   "off": 1911,
+   "type": "bool"
+  },
+  "reloadAddTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 640,
+   "type": "int"
+  },
+  "reloadAddTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 836,
+   "type": "int"
+  },
+  "reloadAmmoAdd": {
+   "kind": "int",
+   "off": 1228,
+   "type": "int"
+  },
+  "reloadEmptyInterruptableTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 772,
+   "type": "int"
+  },
+  "reloadEmptyInterruptableTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 968,
+   "type": "int"
+  },
+  "reloadEmptyTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 636,
+   "type": "int"
+  },
+  "reloadEmptyTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 832,
+   "type": "int"
+  },
+  "reloadEndTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 652,
+   "type": "int"
+  },
+  "reloadEndTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 848,
+   "type": "int"
+  },
+  "reloadInterruptableTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 768,
+   "type": "int"
+  },
+  "reloadInterruptableTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 964,
+   "type": "int"
+  },
+  "reloadShowRocketTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 632,
+   "type": "int"
+  },
+  "reloadShowRocketTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 828,
+   "type": "int"
+  },
+  "reloadStartAdd": {
+   "kind": "int",
+   "off": 1232,
+   "type": "int"
+  },
+  "reloadStartAddTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 648,
+   "type": "int"
+  },
+  "reloadStartAddTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 844,
+   "type": "int"
+  },
+  "reloadStartTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 644,
+   "type": "int"
+  },
+  "reloadStartTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 840,
+   "type": "int"
+  },
+  "reloadTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 628,
+   "type": "int"
+  },
+  "reloadTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 824,
+   "type": "int"
+  },
+  "requireLockonToFire": {
+   "kind": "bool",
+   "off": 1898,
+   "type": "bool"
+  },
+  "reticleCenterSize": {
+   "kind": "int",
+   "off": 304,
+   "type": "int"
+  },
+  "reticleMinOfs": {
+   "kind": "int",
+   "off": 312,
+   "type": "int"
+  },
+  "reticleSideSize": {
+   "kind": "int",
+   "off": 308,
+   "type": "int"
+  },
+  "ricochetChance": {
+   "kind": "float",
+   "off": 1336,
+   "type": "float"
+  },
+  "rifleBullet": {
+   "kind": "bool",
+   "off": 1905,
+   "type": "bool"
+  },
+  "rightArc": {
+   "kind": "float",
+   "off": 1580,
+   "type": "float"
+  },
+  "riotShieldDamageMult": {
+   "kind": "float",
+   "off": 1348,
+   "type": "float"
+  },
+  "riotShieldEnableDamage": {
+   "kind": "bool",
+   "off": 1340,
+   "type": "bool"
+  },
+  "riotShieldHealth": {
+   "kind": "int",
+   "off": 1344,
+   "type": "int"
+  },
+  "rotate": {
+   "kind": "bool",
+   "off": 1937,
+   "type": "bool"
+  },
+  "scanAccel": {
+   "kind": "float",
+   "off": 1672,
+   "type": "float"
+  },
+  "scanPauseTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 1676,
+   "type": "int"
+  },
+  "scanSpeed": {
+   "kind": "float",
+   "off": 1668,
+   "type": "float"
+  },
+  "segmentedReload": {
+   "kind": "bool",
+   "off": 1925,
+   "type": "bool"
+  },
+  "shareAmmo": {
+   "kind": "bool",
+   "off": 1896,
+   "type": "bool"
+  },
+  "sharedAmmoCap": {
+   "kind": "int",
+   "off": 564,
+   "type": "int"
+  },
+  "shotCount": {
+   "kind": "int",
+   "off": 552,
+   "type": "int"
+  },
+  "silenced": {
+   "kind": "bool",
+   "off": 1927,
+   "type": "bool"
+  },
+  "sprintDurationScale": {
+   "kind": "float",
+   "off": 1004,
+   "type": "float"
+  },
+  "sprintInTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 688,
+   "type": "int"
+  },
+  "sprintInTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 884,
+   "type": "int"
+  },
+  "sprintLoopTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 692,
+   "type": "int"
+  },
+  "sprintLoopTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 888,
+   "type": "int"
+  },
+  "sprintOutTime": {
+   "kind": "float_seconds_stored_ms",
+   "off": 696,
+   "type": "int"
+  },
+  "sprintOutTimeAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 892,
+   "type": "int"
+  },
+  "stance": {
+   "enum": [
+    "stand",
+    "duck",
+    "prone"
+   ],
+   "kind": "enum",
+   "off": 68,
+   "type": "weapStance_t"
+  },
+  "standMoveF": {
+   "kind": "float",
+   "off": 320,
+   "type": "float"
+  },
+  "standMoveMinSpeed": {
+   "kind": "float",
+   "off": 448,
+   "type": "float"
+  },
+  "standMoveR": {
+   "kind": "float",
+   "off": 324,
+   "type": "float"
+  },
+  "standMoveU": {
+   "kind": "float",
+   "off": 328,
+   "type": "float"
+  },
+  "standRotMinSpeed": {
+   "kind": "float",
+   "off": 468,
+   "type": "float"
+  },
+  "standRotP": {
+   "kind": "float",
+   "off": 332,
+   "type": "float"
+  },
+  "standRotR": {
+   "kind": "float",
+   "off": 340,
+   "type": "float"
+  },
+  "standRotY": {
+   "kind": "float",
+   "off": 336,
+   "type": "float"
+  },
+  "startAmmo": {
+   "kind": "int",
+   "off": 528,
+   "type": "int"
+  },
+  "stickToPlayers": {
+   "kind": "bool",
+   "off": 1931,
+   "type": "bool"
+  },
+  "stickToTurrets": {
+   "kind": "bool",
+   "off": 1933,
+   "type": "bool"
+  },
+  "stickToVehicles": {
+   "kind": "bool",
+   "off": 1932,
+   "type": "bool"
+  },
+  "stickiness": {
+   "enum": [
+    "Don't stick",
+    "Stick to all",
+    "Stick to all, orient to surface",
+    "Stick to ground",
+    "Stick to ground, maintain yaw",
+    "Knife"
+   ],
+   "kind": "enum",
+   "off": 1328,
+   "type": "WeapStickinessType"
+  },
+  "strafeMoveF": {
+   "kind": "float",
+   "off": 344,
+   "type": "float"
+  },
+  "strafeMoveR": {
+   "kind": "float",
+   "off": 348,
+   "type": "float"
+  },
+  "strafeMoveU": {
+   "kind": "float",
+   "off": 352,
+   "type": "float"
+  },
+  "strafeRotP": {
+   "kind": "float",
+   "off": 356,
+   "type": "float"
+  },
+  "strafeRotR": {
+   "kind": "float",
+   "off": 364,
+   "type": "float"
+  },
+  "strafeRotY": {
+   "kind": "float",
+   "off": 360,
+   "type": "float"
+  },
+  "stunnedTimeBegin": {
+   "kind": "float_seconds_stored_ms",
+   "off": 700,
+   "type": "int"
+  },
+  "stunnedTimeBeginAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 896,
+   "type": "int"
+  },
+  "stunnedTimeEnd": {
+   "kind": "float_seconds_stored_ms",
+   "off": 708,
+   "type": "int"
+  },
+  "stunnedTimeEndAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 904,
+   "type": "int"
+  },
+  "stunnedTimeLoop": {
+   "kind": "float_seconds_stored_ms",
+   "off": 704,
+   "type": "int"
+  },
+  "stunnedTimeLoopAkimbo": {
+   "kind": "float_seconds_stored_ms",
+   "off": 900,
+   "type": "int"
+  },
+  "suppressAmmoReserveDisplay": {
+   "kind": "bool",
+   "off": 1919,
+   "type": "bool"
+  },
+  "suppressionTime": {
+   "kind": "float",
+   "off": 1628,
+   "type": "float"
+  },
+  "swayHorizScale": {
+   "kind": "float",
+   "off": 1172,
+   "type": "float"
+  },
+  "swayLerpSpeed": {
+   "kind": "float",
+   "off": 1160,
+   "type": "float"
+  },
+  "swayMaxAngle": {
+   "kind": "float",
+   "off": 1156,
+   "type": "float"
+  },
+  "swayPitchScale": {
+   "kind": "float",
+   "off": 1164,
+   "type": "float"
+  },
+  "swayShellShockScale": {
+   "kind": "float",
+   "off": 1180,
+   "type": "float"
+  },
+  "swayVertScale": {
+   "kind": "float",
+   "off": 1176,
+   "type": "float"
+  },
+  "swayYawScale": {
+   "kind": "float",
+   "off": 1168,
+   "type": "float"
+  },
+  "thermalScope": {
+   "kind": "bool",
+   "off": 1940,
+   "type": "bool"
+  },
+  "timeToAccelerate": {
+   "kind": "float",
+   "off": 1296,
+   "type": "float"
+  },
+  "timedDetonation": {
+   "kind": "bool",
+   "off": 1936,
+   "type": "bool"
+  },
+  "topArc": {
+   "kind": "float",
+   "off": 1584,
+   "type": "float"
+  },
+  "turretADSEnabled": {
+   "kind": "bool",
+   "off": 1736,
+   "type": "bool"
+  },
+  "turretADSTime": {
+   "kind": "float",
+   "off": 1740,
+   "type": "float"
+  },
+  "turretBarrelSpinDownTime": {
+   "kind": "float",
+   "off": 1796,
+   "type": "float"
+  },
+  "turretBarrelSpinEnabled": {
+   "kind": "bool",
+   "off": 1942,
+   "type": "bool"
+  },
+  "turretBarrelSpinSpeed": {
+   "kind": "float",
+   "off": 1788,
+   "type": "float"
+  },
+  "turretBarrelSpinUpTime": {
+   "kind": "float",
+   "off": 1792,
+   "type": "float"
+  },
+  "turretFov": {
+   "kind": "float",
+   "off": 1744,
+   "type": "float"
+  },
+  "turretFovADS": {
+   "kind": "float",
+   "off": 1748,
+   "type": "float"
+  },
+  "turretOverheatDownRate": {
+   "kind": "float",
+   "off": 1768,
+   "type": "float"
+  },
+  "turretOverheatPenalty": {
+   "kind": "float",
+   "off": 1772,
+   "type": "float"
+  },
+  "turretOverheatUpRate": {
+   "kind": "float",
+   "off": 1764,
+   "type": "float"
+  },
+  "turretScopeZoomMax": {
+   "kind": "float",
+   "off": 1760,
+   "type": "float"
+  },
+  "turretScopeZoomMin": {
+   "kind": "float",
+   "off": 1756,
+   "type": "float"
+  },
+  "turretScopeZoomRate": {
+   "kind": "float",
+   "off": 1752,
+   "type": "float"
+  },
+  "vertViewJitter": {
+   "kind": "float",
+   "off": 1664,
+   "type": "float"
+  },
+  "weaponClass": {
+   "enum": [
+    "rifle",
+    "sniper",
+    "mg",
+    "smg",
+    "spread",
+    "pistol",
+    "grenade",
+    "rocketlauncher",
+    "turret",
+    "throwingknife",
+    "non-player",
+    "item"
+   ],
+   "kind": "enum",
+   "off": 48,
+   "type": "weapClass_t"
+  },
+  "weaponType": {
+   "enum": [
+    "none",
+    "bullet",
+    "grenade",
+    "projectile",
+    "riotshield"
+   ],
+   "kind": "enum",
+   "off": 44,
+   "type": "weapType_t"
+  },
+  "yawConvergenceTime": {
+   "kind": "float",
+   "off": 1624,
+   "type": "float"
+  }
+ },
+ "weapDefSize": 1956
+}

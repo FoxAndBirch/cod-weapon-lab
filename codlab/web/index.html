@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="en" data-view="weapons">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoD Weapon Lab</title>
+<!-- Inline, so there is no file to serve and no route to add. Without it the
+     browser asks for /favicon.ico on every load and the 404 is the only thing
+     in the console -- which makes "the console is clean" a check that can
+     never pass. Same brass gradient as .brand-mark. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f0a04b'/%3E%3Cstop offset='1' stop-color='%23d2703a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='url(%23g)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<!-- The Field Unit theme. Every rule in it is scoped under
+     html[data-theme="fieldunit"], so with the attribute absent this file
+     changes nothing, and its fonts are never even downloaded. -->
+<link rel="stylesheet" href="/static/fieldunit.css">
+<!-- The Acid look, scoped under html[data-theme="acid"] the same way. -->
+<link rel="stylesheet" href="/static/acid.css">
+<script>
+  // The theme before the first paint, from the last one this browser used.
+  // The server's setting takes over once it answers; without this every load
+  // paints Field Unit and then snaps to Acid. Field Unit is also what a
+  // browser that kept Classic opens in: that look is no longer offered.
+  try {
+    var t = localStorage.getItem('codlab.theme');
+    document.documentElement.dataset.theme = t === 'acid' ? 'acid' : 'fieldunit';
+    var c = localStorage.getItem('codlab.crt');
+    if (c === '1') c = 'screen';     // stored before the setting had three positions
+    if (c === 'scopes' || c === 'screen') document.documentElement.dataset.crt = c;
+  } catch (e) { /* storage blocked: the server's setting still applies */ }
+</script>
+</head>
+<body>
+
+<!-- Weapon Lab's own window (codlab/desktop.py) has no Windows frame, so the
+     page draws the title bar. Shown only there: wireAppFrame in app.js turns
+     it on once pywebview's API arrives. The drag class is on the bar and its
+     text, never the buttons: the window drags only from those directly. -->
+<div id="appFrame" class="app-frame pywebview-drag-region" hidden>
+  <span class="app-frame-icon pywebview-drag-region" aria-hidden="true"></span>
+  <span class="app-frame-name pywebview-drag-region">Weapon Lab</span>
+  <span id="appFrameSub" class="app-frame-sub pywebview-drag-region"></span>
+  <span class="app-frame-buttons">
+    <button type="button" class="app-frame-btn" data-act="minimize" title="Minimize" aria-label="Minimize"></button>
+    <button type="button" class="app-frame-btn" data-act="maximize" title="Maximize" aria-label="Maximize"></button>
+    <button type="button" class="app-frame-btn is-close" data-act="close" title="Close" aria-label="Close"></button>
+  </span>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark"></span>
+    <span class="brand-name">Weapon&nbsp;Lab</span>
+  </div>
+
+  <!-- Three views under one bar. Weapons edits one gun; Changes and Bots are
+       about the whole mod, so they get the window. Game, mod and version stay
+       up here because every view is of the same open session. -->
+  <div class="segmented view-switch" id="viewSwitch" role="group" aria-label="View">
+    <button class="seg is-on" data-view="weapons" aria-pressed="true">Weapons</button>
+    <button class="seg" data-view="changes" aria-pressed="false">Changes<span id="changeCount" class="tab-count" hidden></span></button>
+    <button class="seg" data-view="bots" aria-pressed="false">Bots<span id="botStateDot" class="view-dot" hidden></span></button>
+  </div>
+
+  <div class="topbar-group">
+    <!-- The game picker is hidden while only one game is supported: a chooser
+         with a single entry is furniture that asks a question with one answer.
+         It comes back on its own as soon as a second game is released, because
+         the server decides what is in the list. -->
+    <label class="field-inline" id="gameField">
+      <span>Game</span>
+      <select id="gameSelect"></select>
+    </label>
+    <label class="field-inline">
+      <span>Mod</span>
+      <select id="modSelect"></select>
+    </label>
+    <button id="btnManageMods" class="btn btn-icon" title="Manage mods: rename, import, show files, delete">&#8943;</button>
+    <label class="field-inline">
+      <span>Version</span>
+      <select id="versionSelect"></select>
+    </label>
+  </div>
+
+  <div class="topbar-spacer"></div>
+
+  <div class="topbar-group">
+    <!-- Not just a flag: it counts what is unsaved and opens the list of it. -->
+    <button id="dirtyFlag" class="pill pill-dirty" hidden>unsaved</button>
+    <span id="installFlag" class="pill pill-installed" hidden></span>
+    <button id="btnNewMod"  class="btn">New mod</button>
+    <button id="btnSave"    class="btn btn-primary">Save version</button>
+    <button id="btnInstall" class="btn btn-accent">Install</button>
+    <button id="btnGame" class="btn" title="Launch MW3 (LAN) or apply mod to a running game">Game</button>
+    <button id="btnSettings" class="btn btn-icon" title="Settings">&#9881;</button>
+  </div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+<div id="recoverBar" class="recover-bar" hidden></div>
+
+<main class="layout" id="viewWeapons">
+
+  <!-- ── weapon list ───────────────────────────────────────────── -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-head">
+      <input id="weaponSearch" class="search" type="search" placeholder="Search weapons…" autocomplete="off">
+    </div>
+    <!-- What a click on the weapon list does. Always visible, because the two
+         modes look identical otherwise and the difference is not undoable. -->
+    <div class="mode-bar">
+      <div class="mode-row">
+        <div class="segmented" role="group" aria-label="What clicking a weapon does">
+          <button id="btnModeEdit" class="seg is-on" aria-pressed="true">
+            <span class="seg-dot"></span>Edit</button>
+          <button id="btnModeCompare" class="seg" aria-pressed="false">
+            <span class="seg-dot"></span>Compare</button>
+        </div>
+        <!-- Unpins every compared weapon; shown only while there are some. -->
+        <button id="btnClearCompare" class="btn btn-ghost btn-sm mode-clear" type="button"
+                title="Take every pinned weapon out of the comparison" hidden>Clear selection</button>
+      </div>
+      <span id="modeHint" class="mode-hint"></span>
+    </div>
+    <div id="weaponTree" class="weapon-tree"></div>
+    <div class="sidebar-foot">
+      <span id="weaponCount" class="muted"></span>
+    </div>
+  </aside>
+
+  <!-- ── editor / charts ───────────────────────────────────────── -->
+  <section class="content">
+
+    <div class="content-head">
+      <div class="title-block">
+        <h1 id="weaponTitle">No mod open</h1>
+        <p id="weaponSubtitle" class="muted"></p>
+      </div>
+      <!-- Every stat row, or only the ones worth reading: app.js isCommon().
+           For the session; the default is in Settings. -->
+      <label class="check fields-toggle" id="allFieldsToggle" hidden
+             title="Hide common stock values and unavailable Akimbo settings. Edited fields always stay visible. Change the default in Settings.">
+        <input type="checkbox" id="allFields">All fields<span id="allFieldsNote" class="fields-toggle-note"></span>
+      </label>
+      <nav class="tabs" id="tabs">
+        <button class="tab is-active" data-tab="stats">Stats</button>
+        <button class="tab" data-tab="graphs">Graphs</button>
+        <button class="tab" data-tab="variants">Variants</button>
+      </nav>
+    </div>
+
+    <!-- attachment selector: the heart of the master/variant model -->
+    <div class="attachbar" id="attachbar" hidden>
+      <div class="attachbar-label">
+        Editing
+        <span class="hint" title="Choose Bare weapon for base stats, or choose attachments to edit their changes. You can select two attachments at once.">?</span>
+      </div>
+      <div class="chips" id="attachChips"></div>
+      <div class="attachbar-right">
+        <span id="weaponPresets"></span>
+        <span id="composedName" class="mono muted"></span>
+        <button id="btnClearAtt" class="btn btn-ghost btn-sm">Bare weapon</button>
+      </div>
+    </div>
+
+    <!-- weapon proficiencies: global perks, not per-gun assets -->
+    <div class="attachbar attachbar-prof" id="profbar" hidden>
+      <div class="attachbar-label">
+        Proficiency
+        <span class="hint" title="Each weapon can use one proficiency. Choose another to replace it, or click the selected one to clear it. Changes to a proficiency apply to every weapon that uses it.">?</span>
+      </div>
+      <div class="chips" id="profChips" role="radiogroup" aria-label="Weapon proficiency"></div>
+      <div class="attachbar-right">
+        <span id="profNote" class="muted"></span>
+      </div>
+    </div>
+
+    <div class="panes">
+
+      <div class="pane is-active" data-pane="stats">
+        <div id="statsCompareBar" class="chart-legend" hidden></div>
+        <div id="conflictBox" class="notice notice-warn" hidden></div>
+        <div id="dataGapBox" class="notice notice-warn" hidden></div>
+        <div id="statGroups" class="stat-groups"></div>
+      </div>
+
+      <!-- Every chart in the app, on one tab.
+           The three analyses were three tabs because they are three round
+           trips to the server, which is a reason to fetch them separately and
+           no reason at all to look at them separately: they are the same
+           weapons in the same colours, and a change to a stat moves all of
+           them at once. One legend and one comparison now govern the lot; the
+           controls stay with the section they belong to, because each set
+           feeds exactly one simulation. -->
+      <div class="pane" data-pane="graphs">
+
+        <div class="graph-bar">
+          <div class="graph-jump" id="graphJump">
+            <span class="graph-jump-label">Jump to</span>
+            <button class="jump" data-sec="secRecoil">Recoil</button>
+            <button class="jump" data-sec="secSpread">Spread &amp; crosshair</button>
+            <button class="jump" data-sec="secDamage">Damage</button>
+            <span id="graphGap" class="graph-gap" hidden></span>
+            <div class="chart-controls" id="sharedControls"></div>
+          </div>
+          <div class="chart-legend" id="graphsLegend" hidden></div>
+        </div>
+
+        <section class="graph-section" id="secRecoil">
+          <h2 class="graph-section-head">Recoil
+            <span class="graph-section-note">view kick only (gun kick moves the
+              model, not the bullets); one burst also throws each round inside
+              its spread cone</span></h2>
+          <div class="chart-controls" id="recoilControls"></div>
+          <div class="chart-grid">
+            <figure class="chart-card chart-card-tall">
+              <figcaption>Shot pattern &amp; recoil envelope<span class="cap-note" id="chartRecoilNote"></span></figcaption>
+              <!-- chart-fill: the canvas takes the card's stretch (surface() in charts.js) -->
+              <div class="chart-fill"><canvas id="chartRecoilCone"></canvas></div>
+              <div id="chartRecoilReadout" class="chart-readout"></div>
+            </figure>
+            <figure class="chart-card chart-card-tall">
+              <figcaption>One burst<span class="cap-note" id="chartBurstNote"></span>
+                <span class="cap-actions">
+                  <button id="btnBurstPlay" class="btn btn-ghost btn-sm" data-anim="burst" aria-pressed="true">Pause</button>
+                  <button id="btnBurstRoll" class="btn btn-ghost btn-sm">Fire again</button>
+                </span>
+              </figcaption>
+              <div class="chart-fill"><canvas id="chartRecoilBurst"></canvas></div>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Vertical climb per shot</figcaption>
+              <canvas id="chartRecoilClimb"></canvas>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Horizontal drift envelope</figcaption>
+              <canvas id="chartRecoilDrift"></canvas>
+            </figure>
+          </div>
+        </section>
+
+        <section class="graph-section" id="secSpread">
+          <h2 class="graph-section-head">Spread &amp; crosshair
+            <span class="graph-section-note">hipfire cone, in degrees of
+              half-angle</span></h2>
+          <div class="chart-controls" id="spreadControls"></div>
+          <div class="chart-grid">
+            <figure class="chart-card chart-card-tall">
+              <figcaption>Bloom<span class="cap-note" id="chartBloomNote"></span>
+                <span class="cap-actions">
+                  <button id="btnBloomPlay" class="btn btn-ghost btn-sm" data-anim="bloom" aria-pressed="true">Pause</button>
+                  <button id="btnBloomRestart" class="btn btn-ghost btn-sm">Restart</button>
+                </span>
+              </figcaption>
+              <div class="chart-fill"><canvas id="chartBloom"></canvas></div>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Spread while firing</figcaption>
+              <canvas id="chartSpreadTime"></canvas>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Hipfire crosshair<span class="cap-note" id="chartCrosshairNote"></span></figcaption>
+              <canvas id="chartCrosshair"></canvas>
+            </figure>
+          </div>
+        </section>
+
+        <section class="graph-section" id="secDamage">
+          <h2 class="graph-section-head">Damage
+            <span class="graph-section-note">per bullet, before any
+              multiplier</span></h2>
+          <div class="chart-controls" id="damageControls"></div>
+          <div class="chart-grid">
+            <figure class="chart-card chart-card-tall">
+              <figcaption>Damage vs range<span class="cap-note" id="chartDamageNote"></span></figcaption>
+              <div class="chart-fill"><canvas id="chartDamage"></canvas></div>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Shots to kill</figcaption>
+              <canvas id="chartStk"></canvas>
+            </figure>
+            <figure class="chart-card">
+              <figcaption>Time to kill</figcaption>
+              <canvas id="chartTtk"></canvas>
+            </figure>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="pane" data-pane="variants">
+        <div class="pane-head">
+          <input id="variantFilter" class="search" type="search" placeholder="Filter variants…">
+          <label class="check" style="margin:0"><input type="checkbox" id="variantUseChips">
+            Only variants with the selected attachments</label>
+          <span id="variantCount" class="muted"></span>
+        </div>
+        <div class="table-scroll"><table id="variantTable" class="grid"></table></div>
+      </div>
+
+    </div>
+  </section>
+
+</main>
+
+<!-- ── changes view ──────────────────────────────────────────────── -->
+<!-- Two baselines, one list. "Unsaved" is what the next Save version
+     writes and is the question you ask while working; "Whole mod" is
+     everything this mod changes and is the one you ask before you install
+     it. Same rows either way: only the values they are measured from
+     differ, and with them every verb on the page.
+
+     A view rather than a tab because the list is about the whole mod. As a
+     tab it sat under one gun's title and attachment chips, none of which
+     meant anything to it. -->
+<main class="view view-changes" id="viewChanges" hidden>
+  <aside class="rail">
+    <div class="rail-block">
+      <div class="rail-h">Measured against</div>
+      <div class="segmented" id="diffScope" role="group" aria-label="What the changes are measured against">
+        <button class="seg is-on" data-scope="session" aria-pressed="true">
+          <span class="seg-dot"></span>Unsaved<span class="seg-count" hidden></span></button>
+        <button class="seg" data-scope="stock" aria-pressed="false">
+          <span class="seg-dot"></span>Whole mod<span class="seg-count" hidden></span></button>
+      </div>
+      <p id="diffScopeNote" class="rail-note"></p>
+    </div>
+    <div class="rail-block rail-grow">
+      <div class="rail-h">Changed</div>
+      <nav id="diffIndex" class="rail-nav" aria-label="Jump to"></nav>
+    </div>
+  </aside>
+  <section class="view-main">
+    <div class="view-head">
+      <h1>Changes</h1>
+      <button id="btnRefreshDiff" class="btn btn-ghost btn-sm">Refresh</button>
+    </div>
+    <div id="diffView" class="diff-view"></div>
+  </section>
+</main>
+
+<!-- ── bots view ─────────────────────────────────────────────────── -->
+<!-- What the Bot Warfare fork will do with this mod's weapons. A view for the
+     same reason as Changes, and not a dialog because the fix for an unsaved
+     table is Save version, which a dialog's backdrop would cover. -->
+<main class="view view-bots" id="viewBots" hidden>
+  <aside class="rail">
+    <div class="rail-block">
+      <div class="rail-h">Bots</div>
+      <nav class="rail-nav" id="botPages" aria-label="Bots">
+        <button class="rail-item is-on" data-bpage="calibration" aria-current="page"><span>Calibration</span><small id="botPageCal"></small></button>
+        <button class="rail-item" data-bpage="blocklist"><span>Blocklist</span><small id="botExclNote"></small></button>
+        <button class="rail-item" data-bpage="sim"><span>Lobby simulation</span><small id="botSimNote">not run</small></button>
+      </nav>
+    </div>
+    <div class="rail-block rail-grow">
+      <div class="rail-h">Classes<span id="botNote"></span></div>
+      <nav class="rail-nav" id="botClassIndex" aria-label="Weapon classes"></nav>
+    </div>
+  </aside>
+
+  <section class="view-main" id="botsMain">
+    <!-- Which bot mod is actually on this machine (codlab/botmod.py).
+         First, because it governs everything under it: with no mod installed
+         this tab was still measuring a full calibration and reporting that
+         "the bots are running the mod's own defaults for every weapon" -- a
+         claim about bots that need not exist. A panel rather than a disabled
+         tab with a tooltip: the person who needs this message is the one who
+         has not got the mod, and a greyed-out tab tells them nothing about
+         what to do next. -->
+    <div id="botModPanel" class="botmod" hidden></div>
+    <div id="botDrift" class="banner banner-warn" hidden></div>
+
+    <!-- Bot calibration export. Three steps behind one button:
+         generate the table, compile the fork, copy the .iwd in.
+
+         The state beside it is the other half of §18, and it is the more
+         valuable half: the generated table carries a stamp, the workspace
+         carries a version, and nothing compared them. A mod saved after its
+         last calibration leaves the bots tuned to the previous version with no
+         symptom at all. The in-game readout still prints a row count and
+         looks perfectly healthy, because a stale table is a valid table full
+         of correct-looking numbers.
+
+         The two settings sit in the same strip because both are sent with
+         Calibrate & install: they are what the table is calibrated under. One
+         pick-lean control for the whole view. It was once inside the
+         simulator box, which meant the table's weights were computed at "flat"
+         while the spread used whatever was selected -- two numbers called
+         "weight" under different assumptions, with nothing saying so. -->
+    <div id="botDeploy" class="bot-status" hidden>
+      <span id="botDeployState" class="bot-state"></span>
+      <span id="botDeployMsg" class="bot-status-text"></span>
+      <div class="bot-status-actions">
+        <button id="btnBotSaveFirst" class="btn btn-primary" hidden>Save version…</button>
+        <button id="btnBotInstall" class="btn">Calibrate &amp; install</button>
+      </div>
+      <div class="bot-settings">
+        <span class="bot-setting">Baseline
+          <span class="segmented" id="botMode" role="group" aria-label="What 1.0 means">
+            <button class="seg is-on" data-mode="relative" aria-pressed="true">
+              <span class="seg-dot"></span>vs stock</button>
+            <button class="seg" data-mode="absolute" aria-pressed="false">
+              <span class="seg-dot"></span>vs class</button>
+          </span>
+        </span>
+        <label class="bot-setting">Pick lean
+          <select id="botSimConvergence">
+            <option value="flat" selected>flat (off)</option>
+            <option value="soft">soft</option>
+            <option value="linear">linear</option>
+            <option value="hard">hard</option>
+          </select>
+        </label>
+        <span class="bot-settings-note">Both go into the table when you calibrate.</span>
+        <button id="btnRefreshBots" class="btn btn-ghost btn-sm">Refresh</button>
+      </div>
+      <div id="botDeployOut" class="bot-status-out"></div>
+    </div>
+
+    <div class="bot-page" data-bpage="calibration">
+      <div class="bot-tools">
+        <input id="botFilter" class="search" type="search" placeholder="Filter weapons…" autocomplete="off">
+        <label class="check"><input type="checkbox" id="botTunedOnly"> Tuned only</label>
+        <label class="check"><input type="checkbox" id="botShowStock"> Show old values</label>
+        <span class="bot-key">▲ and ▼ show the direction of a change, not whether it is better. Quality is the overall rating.</span>
+      </div>
+      <div id="botView" class="bot-view"></div>
+    </div>
+
+    <!-- Blocklists. One control for both scopes,
+         chosen with the selector: mod-wide, or one gun. Weapons themselves are
+         not listed as blockable: the pick lean is that control, and the fork's
+         twelve-try give-up floors it on purpose so nothing can be removed from
+         the game outright. -->
+    <div class="bot-page" data-bpage="blocklist" hidden>
+      <div class="bot-page-head">
+        <h2>Never let bots take</h2>
+        <label class="bot-setting">For <select id="botExclScope"></select></label>
+      </div>
+      <p class="muted bot-page-note" id="botExclHint"></p>
+      <div id="botExclGuns" class="bot-excl-guns"></div>
+      <div id="botExclItems" class="bot-excl-items"></div>
+    </div>
+
+    <!-- Predicted lobby spread. Behind a button
+         because it is 18,000 class builds and a couple of seconds; opening the
+         view must not pay for it. -->
+    <div class="bot-page" data-bpage="sim" hidden>
+      <div class="bot-page-head">
+        <h2>Predicted lobby spread</h2>
+        <span class="muted">What 12 bots would actually carry.</span>
+      </div>
+      <div class="bot-sim-head">
+        <label class="bot-setting">Matches
+          <select id="botSimMatches">
+            <option value="100">100</option>
+            <option value="300" selected>300</option>
+            <option value="1000">1000</option>
+          </select>
+        </label>
+        <button id="btnRunBotSim" class="btn btn-primary btn-sm">Run</button>
+        <span class="muted" id="botSimSummary"></span>
+        <span class="muted" id="botSimLean"></span>
+      </div>
+      <div id="botSimFlat" class="notice notice-info" hidden>Pick lean is off, so both columns are identical. Choose soft, linear or hard to see how it changes the mix.</div>
+      <div id="botSimOut"></div>
+    </div>
+  </section>
+
+  <!-- The inspector. This panel is where every explanation in the Bots view
+       is delivered; none of them is a `title`.
+
+       The reason is measured: the table carried 513 tooltips, median 260
+       characters and up to 729 over five lines, and 480 of them sat on
+       elements no keyboard could reach. A native `title` has no keyboard
+       path, does not exist on touch, waits a second, vanishes on mouse-out,
+       cannot be selected, and cannot render the arithmetic it is mostly made
+       of as arithmetic.
+
+       A docked panel rather than a popover, because a popover floats over the
+       rows you are comparing this row against. Docked on the right, so it
+       covers nothing at all and has the full height of the window.
+
+       `aria-live="polite"` because the grid cursor moves under the arrow keys
+       and the panel is the only thing that changes. -->
+  <aside id="botInspector" class="bot-inspect">
+    <div class="bot-inspect-head">
+      <span class="bot-inspect-where" id="botInspectWhere"></span>
+      <span class="bot-inspect-value" id="botInspectValue"></span>
+    </div>
+    <div class="bot-inspect-body" id="botInspectBody" aria-live="polite"></div>
+    <div class="bot-inspect-actions" id="botInspectActions"></div>
+  </aside>
+</main>
+
+<!-- ── dialogs ─────────────────────────────────────────────────── -->
+<dialog id="dlgNewMod" class="dlg">
+  <form method="dialog">
+    <h2>New mod</h2>
+    <label class="field"><span>Name</span><input name="name" required placeholder="Balance Pass"></label>
+    <label class="field" id="newModGameField"><span>Game</span><select name="game" id="newModGame"></select></label>
+    <label class="field"><span>Description</span><textarea name="description" rows="3"></textarea></label>
+    <label class="check"><input type="checkbox" name="fromStock" id="newModFromStock" checked> Start from the stock game values</label>
+    <!-- Which files "stock" actually means right now. A core-patch install
+         replaces both MP zone fastfiles, so this is the difference between
+         importing the real game and importing this app's last output -- and it
+         is worth showing rather than asking anyone to trust it. -->
+    <p id="newModStockNote" class="stock-note" hidden></p>
+    <menu><button value="cancel" class="btn" formnovalidate>Cancel</button><button value="ok" class="btn btn-primary">Create</button></menu>
+  </form>
+</dialog>
+
+<!-- Everything you can do to a mod as a whole. Separate from the editor
+     because none of it is about a weapon, and one dialog rather than four
+     buttons in the top bar because they are all answers to "which mods do I
+     have". -->
+<!-- dlg-panel, shared with the import dialog: the two open from each other,
+     and a window that changes size when you step from one to the next reads
+     as a jump rather than as the next step. -->
+<dialog id="dlgMods" class="dlg dlg-panel">
+  <h2>Mods</h2>
+  <div class="mods-head">
+    <p class="muted" id="modsWhere"></p>
+    <span class="mods-head-actions">
+      <button id="btnModsImport" class="btn btn-sm">Import a mod…</button>
+      <button id="btnModsNew" class="btn btn-sm btn-primary">New mod</button>
+    </span>
+  </div>
+  <div id="modsList" class="mods-list"></div>
+  <div id="modsDetected" class="detected-mods" hidden></div>
+  <menu><button id="btnModsClose" class="btn">Close</button></menu>
+</dialog>
+
+<!-- Deleting a mod takes its whole history with it and there is no undo, so it
+     asks twice: the mod's name in the sentence, and a checkbox that has to be
+     ticked before the button is live. -->
+<dialog id="dlgDeleteMod" class="dlg">
+  <h2>Delete this mod?</h2>
+  <div id="deleteModBody"></div>
+  <label class="check"><input type="checkbox" id="deleteModConfirm">
+    <span id="deleteModConfirmLabel">Yes, delete it and every saved version</span></label>
+  <menu>
+    <button id="btnDeleteModCancel" class="btn">Cancel</button>
+    <button id="btnDeleteModGo" class="btn btn-danger" disabled>Delete</button>
+  </menu>
+</dialog>
+
+<dialog id="dlgImportMod" class="dlg dlg-panel">
+  <h2>Import a mod</h2>
+  <p class="muted">
+    Import a Weapon Lab mod or a built fastfile. It will be copied into this
+    workspace as a new mod; existing files will not be changed.
+  </p>
+
+  <!-- The browser's file input opens the real Windows dialog, so this is the
+       picker without a helper process to run one. It hands over bytes and not
+       a path, which is why the file is uploaded and staged server side before
+       anything reads it.
+
+       A folder cannot go through a picker at all, so the path box below stays
+       for that one case. Zipping the folder is the easier answer and the one
+       people reach for anyway when sending a mod. -->
+  <input type="file" id="importFile" accept=".zip,.ff,.json" hidden>
+  <div id="importDrop" class="import-drop">
+    <button id="btnImportPick" class="btn btn-primary" type="button">Choose a file…</button>
+    <span class="muted">or drag one here</span>
+    <p class="muted form-hint">
+      A .zip of a Weapon Lab mod, a single version .json, or a built mod.ff
+      from Plutonium's storage folder.
+    </p>
+  </div>
+
+  <div id="importDetected" class="detected-mods" hidden></div>
+
+  <details class="import-path">
+    <summary>Importing a folder instead</summary>
+    <label class="field"><span>Folder path</span>
+      <input id="importSource" placeholder="C:\path\to\balance-pass" spellcheck="false"></label>
+    <p class="muted form-hint" id="importHint"></p>
+  </details>
+
+  <div id="importFound" class="import-found" hidden></div>
+  <label class="field" id="importNameField" hidden><span>Name it</span>
+    <input id="importName" placeholder="Balance Pass"></label>
+  <menu>
+    <button id="btnImportCancel" class="btn">Cancel</button>
+    <button id="btnImportGo" class="btn btn-primary" disabled>Import</button>
+  </menu>
+</dialog>
+
+<!-- Anything destructive asks here first (confirmDanger in app.js). The title
+     is a span so the Field Unit title bar's icon and close box survive it. -->
+<dialog id="dlgConfirm" class="dlg dlg-confirm">
+  <h2><span id="confirmTitle">Are you sure?</span></h2>
+  <p id="confirmBody"></p>
+  <menu>
+    <button id="btnConfirmCancel" type="button" class="btn">Cancel</button>
+    <button id="btnConfirmGo" type="button" class="btn btn-hazard">Discard</button>
+  </menu>
+</dialog>
+
+<dialog id="dlgSave" class="dlg">
+  <form method="dialog">
+    <h2>Save version</h2>
+    <!-- What is about to be written, so naming a version is not guesswork. -->
+    <p id="saveSummary" class="muted"></p>
+    <label class="field"><span>Label</span><input name="label" required placeholder="buffed SMGs"></label>
+    <label class="field"><span>Note</span><textarea name="note" rows="3" placeholder="What changed and why"></textarea></label>
+    <menu><button value="cancel" class="btn" formnovalidate>Cancel</button><button value="ok" class="btn btn-primary">Save</button></menu>
+  </form>
+</dialog>
+
+<!-- dlg-tall: the plan takes the full height of the window. A core-patch plan
+     runs to four sections and a file list, and scrolling to read what is about
+     to replace a game file is the wrong thing to ask of anyone. -->
+<dialog id="dlgInstall" class="dlg dlg-wide dlg-tall">
+  <h2>Install to game</h2>
+  <div id="installPlan" class="install-plan"></div>
+  <section id="installRun" class="install-run" aria-live="polite" hidden>
+    <div class="install-run-head">
+      <strong id="installRunMessage">Starting installation…</strong>
+      <span id="installRunPercent">0%</span>
+    </div>
+    <progress id="installProgress" max="100" value="0"></progress>
+    <div id="installRunError" class="install-run-error" role="alert" hidden></div>
+  </section>
+  <menu>
+    <button id="btnInstallCancel" class="btn">Cancel</button>
+    <button id="btnInstallConfirm" class="btn">Write files</button>
+    <!-- The default action: writing the files is never the whole job, so the
+         accented button is the one that also gets them running. -->
+    <button id="btnInstallLaunch" class="btn btn-accent">Write and launch</button>
+  </menu>
+</dialog>
+
+<dialog id="dlgSettings" class="dlg dlg-wide">
+  <h2>Settings</h2>
+  <div id="settingsBody"></div>
+  <menu><button id="btnSettingsClose" class="btn">Close</button></menu>
+</dialog>
+
+<!-- Plutonium's console reads input, so an installed mod no longer needs the
+     two dvars typing by hand, and a local server is one command. Both live
+     here rather than in Settings: they act on the game, they do not configure
+     the lab. -->
+<!-- dlg-fixed: its two tabs hold very different amounts of content, and a
+     dialog that resizes when you change tab reads as the window doing
+     something rather than the content changing. One size, scrolls inside. -->
+<dialog id="dlgGame" class="dlg dlg-wide dlg-fixed">
+  <h2>Game</h2>
+  <div id="gameBody"></div>
+  <menu><button id="btnGameClose" class="btn">Close</button></menu>
+</dialog>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="/static/charts.js"></script>
+<script src="/static/modelscope.js"></script>
+<script src="/static/acid-fx.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

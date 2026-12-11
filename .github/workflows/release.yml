@@ -1,0 +1,155 @@
+name: Release CoD Weapon Lab
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (e.g. v1.0.0)"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $ver = "${{ github.ref_name }}"
+          } elseif ("${{ inputs.version }}") {
+            $ver = "${{ inputs.version }}"
+          } else {
+            $ver = "dev"
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install runtime dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --upgrade pip
+          pip install -r requirements-runtime.txt pyinstaller
+
+      - name: Run standalone sanity checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m compileall -q run.py codlab
+          @'
+          from codlab.games.iw5 import lobbysim, gameconsole
+
+          roster, intents = lobbysim.roster()
+          assert len(roster) >= 20, f"expected bundled archetypes, got {len(roster)}"
+          assert len(intents) >= 7, f"expected bundled intents, got {len(intents)}"
+          assert hasattr(gameconsole, "CONSOLE_HELPER_FLAG")
+          print(f"Standalone sanity PASS: {len(roster)} archetypes, {len(intents)} intents loaded")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Standalone sanity check failed." }
+
+      - name: Freeze CodLab.exe with PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pyinstaller --clean --noconfirm codlab.spec
+          if (-not (Test-Path "dist/CodLab/CodLab.exe")) {
+            throw "Expected dist/CodLab/CodLab.exe was not produced."
+          }
+
+      - name: Verify frozen executable hygiene
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import sys
+          from pathlib import Path
+
+          exe = Path("dist/CodLab/CodLab.exe")
+          raw = exe.read_bytes()
+          low = raw.lower()
+          bad = []
+          for pat in (b"c:\\users\\", b"c:/users/"):
+              if pat in low or pat.decode("ascii").encode("utf-16-le") in low:
+                  bad.append(pat.decode("ascii"))
+          if bad:
+              print("HYGIENE FAIL:", bad)
+              sys.exit(1)
+          print("Frozen exe hygiene PASS:", exe, exe.stat().st_size, "bytes")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Frozen executable hygiene check failed." }
+
+      - name: Package CodLab-Portable.zip, CodLab-Setup.exe, and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $outDir = "release-out"
+          $stage = Join-Path $outDir "CodLab"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path "dist/CodLab/*" -Destination $stage -Recurse -Force
+          foreach ($doc in @("README.md", "LICENSE", "tools/oat/README.md")) {
+            if (Test-Path $doc) {
+              $destName = if ($doc -eq "tools/oat/README.md") { "OAT-README.md" } else { Split-Path -Leaf $doc }
+              Copy-Item $doc (Join-Path $stage $destName) -Force
+            }
+          }
+          $zipPath = Join-Path $outDir "CodLab-$ver-Portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+
+          # Inno Setup 6 Windows Installer (CodLab-<ver>-Setup.exe)
+          $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler ISCC.exe not found at $iscc"
+          }
+          $distAbs = (Resolve-Path "dist/CodLab").Path
+          $outDirAbs = (Resolve-Path $outDir).Path
+          & $iscc "/DAppVersion=$ver" "/DDistDir=$distAbs" "/O$outDirAbs" "installer/codlab.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed building CodLab-$ver-Setup.exe." }
+          $setupExe = Join-Path $outDir "CodLab-$ver-Setup.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Expected installer was not produced: $setupExe"
+          }
+
+          $sumLines = @()
+          foreach ($f in @($setupExe, $zipPath)) {
+            $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $f
+            $sumLines += "$hash  $name"
+          }
+          $sumLines | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii
+          Get-Content (Join-Path $outDir "SHA256SUMS.txt")
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodLab-${{ steps.meta.outputs.version }}
+          path: |
+            release-out/*.exe
+            release-out/*.zip
+            release-out/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-out/*.exe
+            release-out/*.zip
+            release-out/SHA256SUMS.txt
+          generate_release_notes: true
