@@ -95,9 +95,15 @@ jobs:
             throw "OAT_PACK_SHA256 is required whenever OAT_PACK_URL is set."
           }
           $dlZip = Join-Path $env:RUNNER_TEMP "oat-pack.zip"
-          $headers = @{ "User-Agent" = "cod-weapon-lab-ci" }
-          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
-          Invoke-WebRequest -Uri $env:OAT_PACK_URL -OutFile $dlZip -Headers $headers
+          if ($env:OAT_PACK_URL.Trim() -match '^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/?#]+)$') {
+            $env:GH_TOKEN = $env:GITHUB_TOKEN
+            gh release download $Matches[2] --repo $Matches[1] --pattern ([System.Uri]::UnescapeDataString($Matches[3])) --output $dlZip --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release download failed for $($env:OAT_PACK_URL)" }
+          } else {
+            $headers = @{ "User-Agent" = "cod-weapon-lab-ci" }
+            if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+            Invoke-WebRequest -Uri $env:OAT_PACK_URL -OutFile $dlZip -Headers $headers
+          }
           $gotSha = (Get-FileHash -Path $dlZip -Algorithm SHA256).Hash.ToLowerInvariant()
           $wantSha = $env:OAT_PACK_SHA256.Trim().ToLowerInvariant()
           if ($gotSha -ne $wantSha) {
