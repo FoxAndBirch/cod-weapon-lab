@@ -236,7 +236,8 @@ class WindowControls:
         self._window.resize(int(width), int(height), fix)
 
 
-def show(url: str, storage: Path, transparent: bool = False) -> None:
+def show(url: str, storage: Path, transparent: bool = False,
+         on_window_ready: Callable[[Any], None] | None = None) -> None:
     """Open the own window on ``url`` and return when it is closed.
 
     Main thread only: the window's message loop has to own it.
@@ -267,6 +268,8 @@ def show(url: str, storage: Path, transparent: bool = False) -> None:
         text_select=True, zoomable=True, background_color=DEFAULT_BG,
         transparent=transparent)
     controls._window = window
+    if on_window_ready is not None:
+        on_window_ready(window)
     # Both: a transparent window is shown by pywebview's own workaround,
     # and doing it twice is harmless. Also re-syncs if the page reloads
     # after switching themes.
@@ -314,16 +317,23 @@ def _set_transparent(window: Any, transparent: bool,
             _fields_ = [("left", ctypes.c_int), ("right", ctypes.c_int),
                         ("top", ctypes.c_int), ("bottom", ctypes.c_int)]
 
-        dwm_extend = ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
+        # Use private WinDLL instances rather than ctypes.windll so setting
+        # argtypes/restype here never mutates the global user32/dwmapi
+        # prototypes that pywebview's WinForms backend calls (e.g. passing
+        # None for cx/cy in BrowserForm.move's SetWindowPos call).
+        dwmapi = ctypes.WinDLL("dwmapi")
+        user32 = ctypes.WinDLL("user32")
+
+        dwm_extend = dwmapi.DwmExtendFrameIntoClientArea
         dwm_extend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         dwm_extend.restype = ctypes.c_long
 
-        dwm_attr = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        dwm_attr = dwmapi.DwmSetWindowAttribute
         dwm_attr.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
                              ctypes.c_void_p, ctypes.c_uint32]
         dwm_attr.restype = ctypes.c_long
 
-        set_win_pos = ctypes.windll.user32.SetWindowPos
+        set_win_pos = user32.SetWindowPos
         set_win_pos.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -372,7 +382,8 @@ def _set_transparent(window: Any, transparent: bool,
 
 
 def run(api: Any, host: str, port: int, *, storage: Path,
-        fallback: Callable[[str], Any], transparent: bool = False) -> None:
+        fallback: Callable[[str], Any], transparent: bool = False,
+        on_shutdown_release: Callable[[], None] | None = None) -> None:
     """Serve ``api`` and show it in the own window until that window closes."""
     import uvicorn
 
@@ -380,6 +391,24 @@ def run(api: Any, host: str, port: int, *, storage: Path,
     if sys.stdout is None or sys.stderr is None:
         cfg_kwargs["log_config"] = None
     server = uvicorn.Server(uvicorn.Config(api, **cfg_kwargs))
+    win_ref: dict[str, Any] = {"window": None}
+
+    def _request_shutdown() -> None:
+        if on_shutdown_release is not None:
+            try:
+                on_shutdown_release()
+            except Exception:
+                pass
+        server.should_exit = True
+        w = win_ref.get("window")
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+    api.state.request_shutdown = _request_shutdown
+
     thread = threading.Thread(target=server.run, name="weaponlab-server", daemon=True)
     thread.start()
     probe = "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
@@ -394,7 +423,7 @@ def run(api: Any, host: str, port: int, *, storage: Path,
         _hold(server, thread)
         return
     try:
-        show(url, storage, transparent)
+        show(url, storage, transparent, on_window_ready=lambda w: win_ref.__setitem__("window", w))
     except Exception as exc:  # noqa: BLE001 - any failure here has the same answer
         print(f"  the own window could not open ({type(exc).__name__}: {exc}); "
               "using the browser instead")

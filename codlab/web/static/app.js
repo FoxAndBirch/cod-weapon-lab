@@ -334,6 +334,189 @@
     await refreshMods();
     await refreshSession();
     await offerRecovery();
+    initUpdater();
+  }
+
+  /* ── auto-updater ───────────────────────────────────────────── */
+
+  let updatePollTimer = null;
+
+  function formatBytesMB(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    return Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+
+  function paintUpdatePill(u) {
+    S.update = u || null;
+    const pill = $('#updateFlag');
+    if (!pill) return;
+    if (u && u.available && u.latestVersion) {
+      pill.textContent = 'Update v' + u.latestVersion + ' available';
+      pill.title = 'Click to review CoD Weapon Lab v' + u.latestVersion + ' before downloading';
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  }
+
+  async function refreshUpdateStatus() {
+    try {
+      const u = await api('/update');
+      paintUpdatePill(u);
+      return u;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function paintUpdateDialog(u) {
+    if (!u) return;
+    const ver = u.latestVersion || '';
+    const sizeText = formatBytesMB(u.sizeBytes);
+    const modeLabel = u.installMode === 'portable' ? 'download the portable ZIP for' : 'download and install';
+    $('#updateTitle').textContent = ver ? ('Update v' + ver + ' available') : 'Update available';
+    $('#updateLead').textContent =
+      'Do you want to ' + modeLabel + ' CoD Weapon Lab v' + ver
+      + (sizeText ? ' (' + sizeText + ')' : '') + ' from GitHub?';
+
+    const link = $('#updateUrl');
+    link.textContent = u.downloadUrl || u.releaseUrl || '';
+    link.href = u.downloadUrl || u.releaseUrl || '#';
+
+    const sum = $('#updateSummary');
+    if (u.summary) {
+      sum.textContent = u.summary;
+      sum.hidden = false;
+    } else {
+      sum.hidden = true;
+    }
+
+    const dirty = Boolean(S.session && S.session.open && S.session.dirty);
+    $('#updateDirtyWarn').hidden = !dirty;
+
+    const loopWarn = $('#updateLoopWarn');
+    if (u.loopWarning) {
+      loopWarn.textContent = u.loopWarning;
+      loopWarn.hidden = false;
+    } else {
+      loopWarn.hidden = true;
+    }
+
+    const runBox = $('#updateRun');
+    const errBox = $('#updateRunError');
+    const busy = Boolean(u.busy || u.state === 'downloading' || u.state === 'launching');
+    $('#btnUpdateApply').disabled = busy || u.state === 'portable_ready';
+    $('#btnUpdateSkip').disabled = busy;
+    $('#btnUpdateDisable').disabled = busy;
+    $('#btnUpdateNotNow').disabled = u.state === 'launching';
+
+    if (u.state === 'downloading') {
+      runBox.hidden = false;
+      $('#updateRunMessage').textContent = 'Downloading ' + (u.filename || 'update') + '…';
+      $('#updateRunPercent').textContent = String(u.percent || 0) + '%';
+      $('#updateProgress').value = Number(u.percent || 0);
+      errBox.hidden = true;
+    } else if (u.state === 'launching') {
+      runBox.hidden = false;
+      $('#updateRunMessage').textContent = 'Verified. Launching installer and closing Weapon Lab…';
+      $('#updateRunPercent').textContent = '100%';
+      $('#updateProgress').value = 100;
+      errBox.hidden = true;
+    } else if (u.state === 'portable_ready') {
+      runBox.hidden = false;
+      $('#updateRunMessage').textContent = 'Verified ZIP saved to ' + (u.portablePath || 'Downloads') + ' (revealed in Explorer).';
+      $('#updateRunPercent').textContent = '100%';
+      $('#updateProgress').value = 100;
+      errBox.hidden = true;
+    } else if (u.error) {
+      runBox.hidden = false;
+      $('#updateRunMessage').textContent = 'Update did not complete';
+      $('#updateRunPercent').textContent = '';
+      $('#updateProgress').value = 0;
+      errBox.textContent = u.error;
+      errBox.hidden = false;
+    } else {
+      runBox.hidden = true;
+      errBox.hidden = true;
+    }
+  }
+
+  function openUpdateDialog(u) {
+    const dlg = $('#dlgUpdate');
+    if (!dlg) return;
+    paintUpdateDialog(u || S.update);
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function stopUpdatePolling() {
+    if (updatePollTimer !== null) {
+      clearInterval(updatePollTimer);
+      updatePollTimer = null;
+    }
+  }
+
+  function initUpdater() {
+    const pill = $('#updateFlag');
+    const dlg = $('#dlgUpdate');
+    if (pill) {
+      pill.onclick = guard(async () => {
+        const u = await refreshUpdateStatus();
+        if (u && u.available) openUpdateDialog(u);
+      });
+    }
+    if (dlg) {
+      dlg.addEventListener('close', stopUpdatePolling);
+      $('#btnUpdateNotNow').onclick = () => dlg.close();
+      $('#btnUpdateSkip').onclick = guard(async () => {
+        const ver = (S.update && S.update.latestVersion) || '';
+        const u = await post('/update/settings', { skip_version: ver });
+        paintUpdatePill(u);
+        dlg.close();
+        if (ver) toast('Skipped update v' + ver);
+      });
+      $('#btnUpdateDisable').onclick = guard(async () => {
+        const u = await post('/update/settings', { auto_check: false });
+        paintUpdatePill(u);
+        dlg.close();
+        toast('Automatic update checks turned off. You can re-enable them in Settings.');
+      });
+      $('#btnUpdateApply').onclick = guard(async () => {
+        if (!S.update) return;
+        paintUpdateDialog(Object.assign({}, S.update, {
+          state: 'downloading', busy: true, percent: 0, error: '',
+        }));
+        stopUpdatePolling();
+        updatePollTimer = setInterval(() => {
+          api('/update').then((cur) => {
+            paintUpdatePill(cur);
+            if ($('#dlgUpdate').open) paintUpdateDialog(cur);
+          }).catch(() => {});
+        }, 250);
+        try {
+          const res = await post('/update/download-and-apply', {});
+          stopUpdatePolling();
+          const st = res && res.status ? res.status : await refreshUpdateStatus();
+          if (st) {
+            paintUpdatePill(st);
+            paintUpdateDialog(st);
+          }
+          if (res && !res.ok && res.error) {
+            toast(res.error, 'bad');
+          } else if (res && res.portable) {
+            toast('Verified portable ZIP saved to Downloads', 'good');
+          }
+        } catch (err) {
+          stopUpdatePolling();
+          const st = await refreshUpdateStatus();
+          if (st) paintUpdateDialog(st);
+          throw err;
+        }
+      });
+    }
+    refreshUpdateStatus();
+    setTimeout(() => { refreshUpdateStatus(); }, 3200);
   }
 
   /* ── crash recovery ─────────────────────────────────────────── */
@@ -5045,6 +5228,7 @@
     dlgInstall: ['M7 1.5v7', 'M4 5.8l3 3 3-3', 'M2 9.5v3h10v-3'],
     dlgSettings: ['M7 4.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8z',
       'M7 1v2M7 11v2M1 7h2M11 7h2M2.8 2.8l1.4 1.4M9.8 9.8l1.4 1.4M2.8 11.2l1.4-1.4M9.8 4.2l1.4-1.4'],
+    dlgUpdate: ['M7 1.5v7', 'M4 5.8l3 3 3-3', 'M2 11h10'],
     dlgGame: ['M1.5 2.5h11v7h-11z', 'M4.5 12.5h5', 'M7 9.5v3'],
     dlgMods: ['M1.5 3.5h4l1.5 1.5h5.5v6.5h-11z'],
     dlgNewMod: ['M3 1.5h5l3 3v8H3z', 'M8 1.5v3h3', 'M5.5 9h3', 'M7 7.5v3'],
@@ -9355,6 +9539,11 @@
     });
 
     $('#btnRefreshBots').onclick = guard(() => renderBots());
+    $('#btnBotBwrUpdater').onclick = guard(async () => {
+      const r = await post('/bots/updater', {});
+      if (r && r.ok) toast('Opened Bot Warfare Reborn Updater', 'good');
+      else toast((r && r.error) || 'Could not launch Bot Warfare Reborn Updater', 'bad');
+    });
     $('#btnRunBotSim').onclick = guard(() => runBotSim());
     $('#btnBotInstall').onclick = guard(() => installBots());
     // One control, both surfaces: the table's weights and the simulated spread
@@ -11262,6 +11451,17 @@
     // and the inspector finds explanations by that class alone.
     btn.classList.add('has-why');
     $('#btnBotSaveFirst').hidden = t.state !== 'unsaved';
+    const bwrBtn = $('#btnBotBwrUpdater');
+    if (bwrBtn) {
+      if (mod && mod.bwrUpdaterPath) {
+        const bver = mod.bwrInstalledVersion ? (' (v' + String(mod.bwrInstalledVersion).replace(/^v/i, '') + ')') : '';
+        bwrBtn.textContent = 'Check BWR Updates' + bver;
+        bwrBtn.title = 'Launch ' + mod.bwrUpdaterPath;
+        bwrBtn.hidden = false;
+      } else {
+        bwrBtn.hidden = true;
+      }
+    }
   }
 
   /** Generate the weapon calibration table and update the installed bot pack.
@@ -11907,6 +12107,17 @@
       show.type = 'button';
       show.onclick = guard(() => reveal(m.path));
       acts.append(show);
+    }
+    if (m.bwrUpdaterPath) {
+      const bver = m.bwrInstalledVersion ? (' (v' + String(m.bwrInstalledVersion).replace(/^v/i, '') + ')') : '';
+      const bwrUpd = el('button', 'btn btn-ghost btn-sm', 'Check BWR Updates' + bver);
+      bwrUpd.type = 'button';
+      bwrUpd.onclick = guard(async () => {
+        const r = await post('/bots/updater', {});
+        if (r && r.ok) toast('Opened Bot Warfare Reborn Updater', 'good');
+        else toast((r && r.error) || 'Could not launch Bot Warfare Reborn Updater', 'bad');
+      });
+      acts.append(bwrUpd);
     }
     const again = el('button', 'btn btn-ghost btn-sm', 'Check again');
     again.type = 'button';
@@ -14492,6 +14703,59 @@
     wsShow.onclick = guard(() => reveal(S.config.workspace));
     wsRow.append(wsShow);
     host.append(wsRow);
+
+    // Updates section (check-only auto-check toggle + manual check + installed version).
+    const updInfo = await refreshUpdateStatus();
+    if (updInfo) {
+      const updBox = el('div', 'settings-updates');
+      const updCheck = el('label', 'check');
+      const ui = el('input');
+      ui.type = 'checkbox';
+      ui.checked = !!updInfo.autoCheck;
+      ui.onchange = guard(async () => {
+        const st = await post('/update/settings', { auto_check: ui.checked });
+        paintUpdatePill(st);
+        toast(ui.checked ? 'Automatic update checks enabled' : 'Automatic update checks turned off');
+      });
+      updCheck.append(ui, document.createTextNode('Automatically check for updates on startup'));
+      updBox.append(updCheck);
+
+      const updRow = el('div', 'settings-updates-row');
+      updRow.append(el('span', 'muted', 'Installed: CoD Weapon Lab v' + (updInfo.installedVersion || '?') + ' (' + (updInfo.installMode || 'source') + ')'));
+      const btnChk = el('button', 'btn btn-sm', 'Check for Updates');
+      btnChk.type = 'button';
+      const statusSpan = el('span', 'muted');
+      if (updInfo.available && updInfo.latestVersion) {
+        statusSpan.textContent = 'Update v' + updInfo.latestVersion + ' available';
+      } else if (updInfo.state === 'up_to_date') {
+        statusSpan.textContent = 'Up to date';
+      } else if (updInfo.error) {
+        statusSpan.textContent = updInfo.error;
+      }
+      btnChk.onclick = guard(async () => {
+        btnChk.disabled = true;
+        statusSpan.textContent = 'Checking GitHub Releases…';
+        try {
+          const st = await post('/update/check', {});
+          paintUpdatePill(st);
+          if (st && st.available) {
+            statusSpan.textContent = 'Update v' + st.latestVersion + ' available';
+            $('#dlgSettings').close();
+            openUpdateDialog(st);
+          } else if (st && st.error) {
+            statusSpan.textContent = st.error;
+          } else {
+            statusSpan.textContent = 'You are on the latest version (v' + ((st && st.installedVersion) || updInfo.installedVersion) + ').';
+          }
+        } finally {
+          btnChk.disabled = false;
+        }
+      });
+      updRow.append(btnChk, statusSpan);
+      updBox.append(updRow);
+      host.append(updBox);
+    }
+
     dressSettings(host);
   }
 

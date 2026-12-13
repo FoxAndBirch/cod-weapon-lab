@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from .app import App, SessionError
 from .config import crt_mode
 from .ballistics import analysis
+from .updater import UpdaterManager
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -68,12 +69,17 @@ def _index_html() -> str:
 
 def create_app(workspace: str | Path) -> FastAPI:
     app_state = App(workspace)
+    updater_mgr = UpdaterManager()
+
     @asynccontextmanager
     async def lifespan(_api):
+        updater_mgr.start_background_check(delay_s=2.0)
         yield
 
     api = FastAPI(lifespan=lifespan, title="CoD Weapon Lab", docs_url="/api/docs", openapi_url="/api/openapi.json")
     api.state.lab = app_state
+    api.state.updater = updater_mgr
+    api.state.request_shutdown = None
 
     @api.exception_handler(SessionError)
     async def _session_error(_request, exc: SessionError):  # noqa: ANN001
@@ -138,6 +144,35 @@ def create_app(workspace: str | Path) -> FastAPI:
     @api.post("/api/reveal")
     def reveal(body: dict = Body(...)) -> Any:
         return app_state.reveal(body["path"])
+
+    # -- auto-updater ------------------------------------------------------
+
+    @api.get("/api/update")
+    def update_status() -> Any:
+        return api.state.updater.status()
+
+    @api.post("/api/update/check")
+    def update_check() -> Any:
+        return api.state.updater.check_for_updates(manual=True)
+
+    @api.post("/api/update/download-and-apply")
+    def update_download_and_apply() -> Any:
+        return api.state.updater.download_and_apply(
+            on_launch_success=api.state.request_shutdown
+        )
+
+    @api.post("/api/update/settings")
+    def update_settings(body: dict = Body(...)) -> Any:
+        auto_check = body.get("auto_check")
+        if auto_check is None and "autoCheck" in body:
+            auto_check = body.get("autoCheck")
+        skip_version = body.get("skip_version")
+        if skip_version is None and "skipVersion" in body:
+            skip_version = body.get("skipVersion")
+        return api.state.updater.update_settings(
+            auto_check=None if auto_check is None else bool(auto_check),
+            skip_version=None if skip_version is None else str(skip_version),
+        )
 
     # -- mods --------------------------------------------------------------
 
@@ -507,6 +542,12 @@ def create_app(workspace: str | Path) -> FastAPI:
         """
         return app_state.bot_mod(check_game=checkGame)
 
+    @api.post("/api/bots/updater")
+    def bots_launch_updater() -> Any:
+        """Launch Bot Warfare Reborn's standalone updater GUI if installed."""
+        from . import botmod
+        return botmod.launch_bwr_updater(app_state)
+
     @api.post("/api/bots/install")
     def bots_install(body: dict = Body(...)) -> Any:
         """Calibrate the bots to the open mod -- §18.
@@ -757,7 +798,8 @@ def _open_when_listening(host: str, port: int, timeout: float = 15.0) -> None:
 
 
 def serve(workspace: str | Path, host: str = "127.0.0.1", port: int | None = None,
-          open_browser: bool | None = None, own_window: bool = True) -> None:
+          open_browser: bool | None = None, own_window: bool = True,
+          on_shutdown_release: Any = None) -> None:
     import uvicorn
 
     from . import desktop
@@ -772,11 +814,23 @@ def serve(workspace: str | Path, host: str = "127.0.0.1", port: int | None = Non
         # Acid lets the desktop show above its sticker bar; start in the saved
         # look's transparency mode and toggle live via WindowControls on switch.
         desktop.run(api, host, port, storage=state.config.workspace / "window",
-                    fallback=open_app_window, transparent=state.config.theme == "acid")
+                    fallback=open_app_window, transparent=state.config.theme == "acid",
+                    on_shutdown_release=on_shutdown_release)
         return
     if show:
         threading.Thread(target=_open_when_listening, args=(host, port), daemon=True).start()
     run_kwargs: dict[str, Any] = {"host": host, "port": port, "log_level": "warning"}
     if sys.stdout is None or sys.stderr is None:
         run_kwargs["log_config"] = None
-    uvicorn.run(api, **run_kwargs)
+    server = uvicorn.Server(uvicorn.Config(api, **run_kwargs))
+
+    def _request_shutdown() -> None:
+        if on_shutdown_release is not None:
+            try:
+                on_shutdown_release()
+            except Exception:
+                pass
+        server.should_exit = True
+
+    api.state.request_shutdown = _request_shutdown
+    server.run()

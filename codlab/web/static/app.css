@@ -207,6 +207,15 @@ select { min-width: 130px; }
 }
 .pill-dirty { background: #4a3a12; border-color: #7a6020; color: #ffe6a8; }
 .pill-installed { background: #12351f; border-color: #245c36; color: #9ee7b4; }
+.pill-update { background: #153042; border-color: #2b6485; color: #a9e1ff; font-family: inherit; line-height: 1.5; cursor: pointer; }
+.pill-update:hover { background: #1c425a; border-color: #3e85ae; }
+.update-meta { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid var(--border, #333); border-radius: 6px; background: rgba(255, 255, 255, 0.03); }
+.update-url-row { display: flex; flex-direction: column; gap: 4px; }
+.update-url { font-size: 12px; word-break: break-all; color: #8fd3ff; text-decoration: underline; }
+.update-summary { margin: 8px 0 0; font-size: 13px; line-height: 1.45; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
+.settings-updates { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border, #333); }
+.settings-updates-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
 /* The unsaved pill is a button -- it opens the list of what it is counting --
    so it needs the font and cursor a bare <button> does not inherit. */
 #dirtyFlag { font-family: inherit; line-height: 1.5; cursor: pointer; }

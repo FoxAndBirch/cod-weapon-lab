@@ -4,39 +4,40 @@
 
 Inspect, compare, and rebalance every MW3 multiplayer gun using real engine recoil, spread, damage drop-off, and TTK charts. Build clean, reversible weapon mods with one click, test them in LAN right away, and keep **Bot Warfare Reborn** bots automatically calibrated to your custom gun stats.
 
-> **v1.0 Game Support:** CoD Weapon Lab v1.0 supports **Call of Duty: Modern Warfare 3 (Plutonium IW5)** exclusively.
-
 ---
 
-## Online & Anti-Cheat Safety (Read First)
+## Two Themes for Your Viewing Pleasure
 
-> **Zero Game Memory Writes: Pure Offline Mod Builder**
->
-> - **No injectors, no DLLs, no memory tampering:** CoD Weapon Lab never injects into MW3, never writes to game memory, and never reads Plutonium account tokens.
-> - **Standard fastfile output only:** It builds ordinary IW5 mod files (`mods/<mod>/mod.ff` or backed-up `patch_mp.ff`) using OpenAssetTools (`Linker.exe` / `Unlinker.exe`).
-> - **LAN / Private Match testing:** Use the built-in **Launch MW3 (LAN)** shortcut to test your weapon mods offline without touching online servers.
-> - **Safe & reversible:** Original game files are automatically backed up with SHA-256 verification before any install, and restored cleanly on uninstall.
+Switch anytime between two built-in themes with distinct layouts and visual styles:
+
+### Field Unit
+Tactile test-bench hardware with rotary dials, LED readouts, and an interactive phosphor wireframe scope.
+
+![CoD Weapon Lab Field Unit theme showing FAD rotary controls and 3D wireframe scope](assets/theme-field-unit.jpg)
+
+### Acid
+High-contrast brutalist HUD with interactive attachment callouts, live TTK & damage curves, and an animated hip-spread target.
+
+![CoD Weapon Lab Acid theme showing G36C attachment HUD, TTK and damage charts, and hip spread readout](assets/theme-acid.jpg)
 
 ---
 
 ## Headline Features
 
-- **True-Engine Ballistics & Charts:** Visualize damage drop-off over distance, shots-to-kill, time-to-kill (TTK), fire rate, hip/ADS spread, recoil kick, reload timing, and attachment modifiers side by side.
-- **Full MW3 & Plutonium Weapon Support (Incl. AK-74u & Intervention):** Edit every MW3 multiplayer gun plus Plutonium's **AK-74u** and **Intervention** (all 772 weapon fields, attachments, and real **3D wireframe weapon preview models** extracted directly from your game files).
-- **Visual Weapon Editor, Lobby Simulator & Mod Versioning:** Tune individual weapons or full overhauls with named snapshots, instant diffs against stock MW3 stats, a built-in **Lobby Simulator** for previewing bot weapon distribution, and switchable *Field Unit* and *Acid* UI themes.
-- **Two Reversible Install Routes + Server Export:**
-  - **Mod Folder (`mods/<slug>/mod.ff`):** Clean isolated mod folder loaded via Plutonium's mod loader, leaving base game files completely untouched (including custom AK-74u and Intervention edits).
-  - **Core Patch (`patch_mp.ff` & `plutonium_common_mp.ff`):** Optional hash-verified patch install with cross-workspace install protection receipts and one-click restore to stock.
-- **Automatic Bot Warfare Reborn Sync (`botcal.dat`):** Every time you build or install a weapon mod via Mod Folder or Server Export, CoD Weapon Lab writes a per-mod `botcal.dat` (`BOTCAL-DATA 1`) calibration file right beside your mod. **Bot Warfare Reborn** automatically reads it so bots adapt their burst length, preferred engagement range, and weapon handling to your custom guns, while vanilla MW3 stays on stock calibration.
-- **Standalone Windows App:** Runs in its own lightweight desktop window (`CodLab.exe`) with bundled offline fonts, automatic Steam and multi-language zone detection, or in your browser (`python run.py --browser`) with zero terminal setup required.
+- **True-Engine Ballistics & Charts:** Compare damage drop-off over distance, shots-to-kill, time-to-kill (TTK), fire rate, hip/ADS spread, recoil kick, reload timing, and attachment modifiers side by side.
+- **Every MW3 & Plutonium Weapon:** Edit all MW3 multiplayer guns plus Plutonium's **AK-74u** and **Intervention**, complete with attachments and interactive **3D wireframe weapon previews** loaded directly from your game files.
+- **Visual Editor, Lobby Simulator & Snapshots:** Tune single guns or full balance overhauls with named snapshots, instant diffs against stock MW3 stats, a built-in **Lobby Simulator** to preview bot weapon variety, and switchable *Field Unit* and *Acid* UI themes.
+- **Clean, Reversible Installs & Server Export:** Install as an isolated **Mod Folder** (`mods/<slug>/mod.ff`, leaving base game files untouched), apply a reversible **Core Patch** (with automatic backup and one-click restore to stock), or export a dedicated server package.
+- **Automatic Bot Warfare Reborn Sync:** Mod Folder installs and server exports automatically write a calibration file (`botcal.dat`) beside your mod so **Bot Warfare Reborn** bots adjust their burst length, preferred range, and handling to match your custom guns.
+- **Standalone Windows App:** Runs in its own lightweight desktop window (`CodLab.exe`) with no terminal setup required, or in your browser when running from source.
 
 ---
 
 ## 3-Step Install (Windows)
 
 1. **Close MW3 / Plutonium completely** before installing a weapon mod.
-2. **Download & run `CodLab-<ver>-Setup.exe`** from GitHub Releases (or extract `CodLab-<ver>-Portable.zip` and run `CodLab.exe`).
-   - *Windows SmartScreen note:* Because this is an unsigned open-source indie release, Windows Defender SmartScreen may show *"Windows protected your PC"* on first launch. Verify the download against `SHA256SUMS.txt`, then click **More info -> Run anyway**.
+2. **Download & run `CodLab-<ver>-Setup.exe`** from [GitHub Releases](https://github.com/FoxAndBirch/cod-weapon-lab/releases/latest) (or extract `CodLab-<ver>-Portable.zip` and run `CodLab.exe`).
+   - *Windows SmartScreen note:* Because this is an unsigned open-source indie release, Windows Defender SmartScreen may show *"Windows protected your PC"* on first launch. Click **More info -> Run anyway** (optional: you can verify the download against `SHA256SUMS.txt` on the Releases page).
 3. **Point CoD Weapon Lab at your MW3 / Plutonium install**, edit any weapon, click **Build & Install**, and press **Launch MW3 (LAN)** to test your changes in game.
 
 ### Running from Source (Developers)
@@ -54,7 +55,7 @@ Workspace data is stored in `%LOCALAPPDATA%\CodLab\workspace` for packaged build
 
 ## Companion Projects: Bot Warfare Reborn & BWR Map Studio
 
-- **[Bot Warfare Reborn](https://github.com/FoxAndBirch/bot-warfare-reborn):** Native C++ MW3 bot AI that pairs directly with CoD Weapon Lab. Turn a slow LMG into a rapid-fire CQB beast or tune snipers for tight quickscoping: Mod Folder installs and server package exports write a per-mod `mods/<slug>/botcal.dat` file that BWR reads automatically on map load without repacking `z_svr_bots.iwd`. (Note: **Core Patch** installs run with empty `fs_game` so vanilla matches keep stock bot behavior; use the **Mod Folder** install route when you want automatic `botcal.dat` bot calibration.)
+- **[Bot Warfare Reborn](https://github.com/FoxAndBirch/bot-warfare-reborn):** Native C++ MW3 bot AI that pairs directly with CoD Weapon Lab. Use the **Mod Folder** install route or server export and BWR bots automatically adapt to your custom weapon balance on map load.
 - **[BWR Map Studio](https://github.com/FoxAndBirch/bwr-map-studio):** Bake any custom or ported MW3 map under `usermaps/` into a bot-ready map for Bot Warfare Reborn in minutes.
 
 ---

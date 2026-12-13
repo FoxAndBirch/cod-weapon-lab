@@ -86,6 +86,7 @@
 
   <div class="topbar-group">
     <!-- Not just a flag: it counts what is unsaved and opens the list of it. -->
+    <button id="updateFlag" class="pill pill-update" hidden></button>
     <button id="dirtyFlag" class="pill pill-dirty" hidden>unsaved</button>
     <span id="installFlag" class="pill pill-installed" hidden></span>
     <button id="btnNewMod"  class="btn">New mod</button>
@@ -413,6 +414,7 @@
           </select>
         </label>
         <span class="bot-settings-note">Both go into the table when you calibrate.</span>
+        <button id="btnBotBwrUpdater" class="btn btn-ghost btn-sm" type="button" hidden>Check BWR Updates</button>
         <button id="btnRefreshBots" class="btn btn-ghost btn-sm">Refresh</button>
       </div>
       <div id="botDeployOut" class="bot-status-out"></div>
@@ -638,6 +640,36 @@
   <h2>Settings</h2>
   <div id="settingsBody"></div>
   <menu><button id="btnSettingsClose" class="btn">Close</button></menu>
+</dialog>
+
+<dialog id="dlgUpdate" class="dlg">
+  <h2><span id="updateTitle">Update available</span></h2>
+  <p id="updateLead"></p>
+  <div id="updateMeta" class="update-meta">
+    <div class="update-url-row">
+      <span class="muted">Download URL</span>
+      <a id="updateUrl" class="update-url mono" target="_blank" rel="noreferrer noopener"></a>
+    </div>
+    <p id="updateSummary" class="update-summary" hidden></p>
+  </div>
+  <div id="updateDirtyWarn" class="notice notice-warn" hidden>
+    You have unsaved weapon edits. Save a version before installing so your changes are not lost.
+  </div>
+  <div id="updateLoopWarn" class="notice notice-warn" hidden></div>
+  <section id="updateRun" class="install-run" aria-live="polite" hidden>
+    <div class="install-run-head">
+      <strong id="updateRunMessage">Downloading update…</strong>
+      <span id="updateRunPercent">0%</span>
+    </div>
+    <progress id="updateProgress" max="100" value="0"></progress>
+    <div id="updateRunError" class="install-run-error" role="alert" hidden></div>
+  </section>
+  <menu class="update-actions">
+    <button id="btnUpdateDisable" type="button" class="btn btn-ghost btn-sm">Stop Checking for Updates</button>
+    <button id="btnUpdateSkip" type="button" class="btn btn-ghost btn-sm">Skip Version</button>
+    <button id="btnUpdateNotNow" type="button" class="btn">Not Now</button>
+    <button id="btnUpdateApply" type="button" class="btn btn-primary">Download &amp; Install</button>
+  </menu>
 </dialog>
 
 <!-- Plutonium's console reads input, so an installed mod no longer needs the

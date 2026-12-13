@@ -69,6 +69,16 @@ def main(argv: list[str] | None = None) -> int:
         import codlab.games  # noqa: F401  (importing registers the game adapters)
         from codlab.server import serve
 
+        def _release_mutex_once() -> None:
+            nonlocal mutex
+            if mutex is not None:
+                h = mutex
+                mutex = None
+                try:
+                    desktop.release_single_instance(h)
+                except Exception:
+                    pass
+
         ws = Path(args.workspace)
         ws.mkdir(parents=True, exist_ok=True)
         print("CoD Weapon Lab")
@@ -76,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  open:      http://{args.host}:{args.port or 8770}/")
         print("  ctrl-c to stop\n")
         serve(ws, host=args.host, port=args.port,
-              open_browser=not args.no_browser, own_window=not args.browser)
+              open_browser=not args.no_browser, own_window=not args.browser,
+              on_shutdown_release=_release_mutex_once)
     except KeyboardInterrupt:
         print("\nstopped")
     except Exception:

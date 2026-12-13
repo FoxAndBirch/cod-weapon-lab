@@ -25,6 +25,8 @@ the only seam.
 
 from __future__ import annotations
 
+import json
+import subprocess
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -329,6 +331,58 @@ def _writable(path: Path) -> bool:
         return False
 
 
+def _plutonium_root_from_storage(storage: Path | str | None) -> Path | None:
+    """Derive ``<Plutonium>`` root from ``<Plutonium>/storage/iw5``."""
+    if not storage:
+        return None
+    p = Path(storage)
+    if p.parent.name.lower() == "storage":
+        return p.parent.parent
+    return p.parent
+
+
+def find_bwr_updater(storage: Path | str | None) -> tuple[Path | None, str]:
+    """Return ``(updater_exe_path, manifest_core_version)`` if ``bwr-updater.exe`` exists."""
+    pluto_root = _plutonium_root_from_storage(storage)
+    if pluto_root is None:
+        return None, ""
+    bwded_dir = pluto_root / "plugins" / "bwded"
+    exe = bwded_dir / "bwr-updater.exe"
+    if not exe.is_file():
+        return None, ""
+    ver = ""
+    manifest_p = bwded_dir / "manifest.json"
+    if manifest_p.is_file():
+        try:
+            data = json.loads(manifest_p.read_text(encoding="utf-8"))
+            ver = str(data.get("core_version") or "").strip()
+        except Exception:
+            ver = ""
+    return exe, ver
+
+
+def launch_bwr_updater(app: Any) -> dict[str, Any]:
+    """Launch ``<Plutonium>/plugins/bwded/bwr-updater.exe`` as a visible GUI."""
+    paths = app.config.paths.get("iw5")
+    storage = paths.storage if paths else None
+    exe, ver = find_bwr_updater(storage)
+    if exe is None:
+        return {"ok": False, "error": "bwr-updater.exe was not found in Plutonium plugins/bwded."}
+    try:
+        # Visible GUI: deliberately omit CREATE_NO_WINDOW.
+        subprocess.Popen(
+            [str(exe)],
+            cwd=str(exe.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError as exc:
+        return {"ok": False, "error": f"Could not launch bwr-updater.exe: {exc}"}
+    return {"ok": True, "path": str(exe), "version": ver}
+
+
 def status(app: Any, *, game_running: bool | None = None) -> dict[str, Any]:
     """The Bots tab's answer, from an :class:`codlab.app.App`.
 
@@ -342,6 +396,9 @@ def status(app: Any, *, game_running: bool | None = None) -> dict[str, Any]:
     method = installed.method if installed is not None else ""
     out = detect(storage, source_root=root, game_running=game_running,
                  installed_method=method).as_json()
+    updater_exe, manifest_ver = find_bwr_updater(storage)
+    out["bwrUpdaterPath"] = str(updater_exe) if updater_exe else None
+    out["bwrInstalledVersion"] = manifest_ver or out.get("version") or ""
     try:
         from .games.iw5 import botcal
         out["table"] = botcal.table_status(app)

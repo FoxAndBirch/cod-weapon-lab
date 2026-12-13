@@ -10,6 +10,14 @@ on:
         description: "Release version label (e.g. v1.0.0)"
         required: false
         default: "dev"
+      oat_pack_url:
+        description: "Optional URL to OpenAssetTools ZIP (Linker.exe, Unlinker.exe, raw/; defaults to vars.OAT_PACK_URL)"
+        required: false
+        default: ""
+      oat_pack_sha256:
+        description: "Expected SHA-256 hex digest of OpenAssetTools ZIP (defaults to vars.OAT_PACK_SHA256)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -32,7 +40,13 @@ jobs:
           } else {
             $ver = "dev"
           }
+          $verClean = $ver -replace '^[vV]', ''
+          $isPre = if ($ver -match '-') { "true" } else { "false" }
+          $makeLatest = if ($isPre -eq "true") { "false" } else { "true" }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "version_clean=$verClean" >> $env:GITHUB_OUTPUT
+          echo "is_prerelease=$isPre" >> $env:GITHUB_OUTPUT
+          echo "make_latest=$makeLatest" >> $env:GITHUB_OUTPUT
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -62,10 +76,68 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Standalone sanity check failed." }
 
-      - name: Freeze CodLab.exe with PyInstaller
+      - name: Download and verify OpenAssetTools (GPL-3.0) bundle
+        shell: pwsh
+        env:
+          OAT_PACK_URL: ${{ inputs.oat_pack_url || vars.OAT_PACK_URL }}
+          OAT_PACK_SHA256: ${{ inputs.oat_pack_sha256 || vars.OAT_PACK_SHA256 }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((Test-Path "tools/oat/Linker.exe") -and (Test-Path "tools/oat/Unlinker.exe") -and (Test-Path "tools/oat/raw/iw5")) {
+            Write-Host "OpenAssetTools assets already staged under tools/oat/."
+            exit 0
+          }
+          if (-not $env:OAT_PACK_URL) {
+            throw "OAT_PACK_URL and OAT_PACK_SHA256 repository variables (or workflow inputs) are required so OpenAssetTools (Linker.exe, Unlinker.exe, raw/iw5) can be bundled into CodLab.exe."
+          }
+          if (-not $env:OAT_PACK_SHA256) {
+            throw "OAT_PACK_SHA256 is required whenever OAT_PACK_URL is set."
+          }
+          $dlZip = Join-Path $env:RUNNER_TEMP "oat-pack.zip"
+          $headers = @{ "User-Agent" = "cod-weapon-lab-ci" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+          Invoke-WebRequest -Uri $env:OAT_PACK_URL -OutFile $dlZip -Headers $headers
+          $gotSha = (Get-FileHash -Path $dlZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $wantSha = $env:OAT_PACK_SHA256.Trim().ToLowerInvariant()
+          if ($gotSha -ne $wantSha) {
+            throw "OAT_PACK_SHA256 mismatch: expected $wantSha, got $gotSha"
+          }
+          $extractDir = Join-Path $env:RUNNER_TEMP "oat-extract"
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $dlZip -DestinationPath $extractDir -Force
+
+          $linker = Get-ChildItem -Path $extractDir -Recurse -File -Filter "Linker.exe" | Select-Object -First 1
+          $unlinker = Get-ChildItem -Path $extractDir -Recurse -File -Filter "Unlinker.exe" | Select-Object -First 1
+          $rawIw5 = Get-ChildItem -Path $extractDir -Recurse -Directory -Filter "iw5" |
+            Where-Object { $_.Parent.Name -ieq "raw" } | Select-Object -First 1
+          if (-not $linker) { throw "Linker.exe not found inside OpenAssetTools archive." }
+          if (-not $unlinker) { throw "Unlinker.exe not found inside OpenAssetTools archive." }
+          if (-not $rawIw5) { throw "raw/iw5/ directory not found inside OpenAssetTools archive." }
+
+          New-Item -ItemType Directory -Force -Path "tools/oat" | Out-Null
+          Copy-Item $linker.FullName "tools/oat/Linker.exe" -Force
+          Copy-Item $unlinker.FullName "tools/oat/Unlinker.exe" -Force
+          if (Test-Path "tools/oat/raw") { Remove-Item -Recurse -Force "tools/oat/raw" }
+          Copy-Item $rawIw5.Parent.FullName "tools/oat/raw" -Recurse -Force
+          foreach ($meta in @("LICENSE", "README.md")) {
+            if (-not (Test-Path "tools/oat/$meta")) {
+              $found = Get-ChildItem -Path $extractDir -Recurse -File -Filter $meta | Select-Object -First 1
+              if ($found) { Copy-Item $found.FullName "tools/oat/$meta" -Force }
+            }
+          }
+          $linkerSha = (Get-FileHash -Path "tools/oat/Linker.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Verified OAT pack SHA-256 ($gotSha); staged Linker.exe ($linkerSha), Unlinker.exe, and tools/oat/raw/"
+
+      - name: Stamp codlab/version.json and freeze CodLab.exe with PyInstaller
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $verClean = "${{ steps.meta.outputs.version_clean }}"
+          if ($verClean -match '^\d+\.\d+\.\d+') {
+            @{ version = $verClean; repo = "FoxAndBirch/cod-weapon-lab" } |
+              ConvertTo-Json | Set-Content -Path "codlab/version.json" -Encoding utf8
+          }
           pyinstaller --clean --noconfirm codlab.spec
           if (-not (Test-Path "dist/CodLab/CodLab.exe")) {
             throw "Expected dist/CodLab/CodLab.exe was not produced."
@@ -127,13 +199,63 @@ jobs:
           }
 
           $sumLines = @()
+          $hashes = @{}
           foreach ($f in @($setupExe, $zipPath)) {
             $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLowerInvariant()
             $name = Split-Path -Leaf $f
+            $hashes[$name] = $hash
             $sumLines += "$hash  $name"
           }
           $sumLines | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii
           Get-Content (Join-Path $outDir "SHA256SUMS.txt")
+
+          # Generate signed latest.json + latest.json.sig for auto-updater
+          $verClean = "${{ steps.meta.outputs.version_clean }}"
+          $setupName = Split-Path -Leaf $setupExe
+          $zipName = Split-Path -Leaf $zipPath
+          $repoSlug = "FoxAndBirch/cod-weapon-lab"
+          $manifestObj = [ordered]@{
+            schema_version = 1
+            key_id = "foxandbirch-release-2026-1"
+            repo = $repoSlug
+            version = if ($verClean -match '^\d+\.\d+\.\d+') { $verClean } else { "0.0.0" }
+            tag = $ver
+            published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            release_url = "https://github.com/$repoSlug/releases/tag/$ver"
+            summary = "CoD Weapon Lab $ver release."
+            installer = [ordered]@{
+              filename = $setupName
+              url = "https://github.com/$repoSlug/releases/download/$ver/$setupName"
+              sha256 = $hashes[$setupName]
+              size_bytes = (Get-Item $setupExe).Length
+            }
+            portable = [ordered]@{
+              filename = $zipName
+              url = "https://github.com/$repoSlug/releases/download/$ver/$zipName"
+              sha256 = $hashes[$zipName]
+              size_bytes = (Get-Item $zipPath).Length
+            }
+          }
+          $latestJsonPath = Join-Path $outDir "latest.json"
+          $latestSigPath = Join-Path $outDir "latest.json.sig"
+          $manifestJson = ($manifestObj | ConvertTo-Json -Depth 6) + "`n"
+          [System.IO.File]::WriteAllText($latestJsonPath, $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
+
+          if ($env:RELEASE_SIGNING_PRIVATE_KEY_PEM) {
+            if (-not (Test-Path "tools/sign_release.py")) {
+              throw "Missing tools/sign_release.py required for release signing."
+            }
+            python tools/sign_release.py --sign --in $latestJsonPath --out $latestSigPath
+            if ($LASTEXITCODE -ne 0) { throw "Failed to sign latest.json." }
+            $pubHex = (python tools/sign_release.py --pub-from-key).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $pubHex) { throw "Failed to derive public key hex from signing key." }
+            python tools/sign_release.py --verify --pub-hex $pubHex --in $latestJsonPath --sig $latestSigPath
+            if ($LASTEXITCODE -ne 0) { throw "Failed to verify latest.json.sig." }
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            throw "RELEASE_SIGNING_PRIVATE_KEY_PEM secret is required for tagged releases."
+          }
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
@@ -143,13 +265,19 @@ jobs:
             release-out/*.exe
             release-out/*.zip
             release-out/SHA256SUMS.txt
+            release-out/latest.json
+            release-out/latest.json.sig
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
           files: |
             release-out/*.exe
             release-out/*.zip
             release-out/SHA256SUMS.txt
+            release-out/latest.json
+            release-out/latest.json.sig
           generate_release_notes: true
