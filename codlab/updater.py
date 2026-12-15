@@ -38,7 +38,7 @@ EXPECTED_REPO = "FoxAndBirch/cod-weapon-lab"
 PRODUCT_NAME = "CoD Weapon Lab"
 LOCALAPPDATA_DIRNAME = "CodLab"
 FORCE_CHECK_ENV = "CODLAB_FORCE_UPDATE_CHECK"
-FALLBACK_VERSION = "1.0.3"
+FALLBACK_VERSION = "1.0.4"
 
 LATEST_MANIFEST_URL = (
     f"https://github.com/{EXPECTED_REPO}/releases/latest/download/latest.json"

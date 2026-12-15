@@ -673,10 +673,14 @@ class App:
 
     def create_mod(self, name: str, game_id: str, description: str = "",
                    from_stock: bool = True) -> Mod:
-        mod = self.store.create_mod(name, game_id, description)
+        if not game_id:
+            raise SessionError("no game selected for the new mod")
+        adapter = self.adapter(game_id)
         weapons = self.import_stock(game_id) if from_stock else {}
-        profs = self.adapter(game_id).stock_proficiencies() if from_stock else {}
-        self.store.save_version(mod.mod_id, weapons, self.schema(game_id).rules,
+        profs = adapter.stock_proficiencies() if from_stock else {}
+        rules = self.schema(game_id).rules
+        mod = self.store.create_mod(name, game_id, description)
+        self.store.save_version(mod.mod_id, weapons, rules,
                                 "stock", note="Imported unmodified from the game files.",
                                 proficiencies=profs)
         return self.store.get_mod(mod.mod_id)

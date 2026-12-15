@@ -167,6 +167,50 @@ class ApiLifecycleTests(unittest.TestCase):
             # Verify clean shutdown raised zero exceptions (e.g. no lifespan AttributeError).
             self.assertEqual(thread_exc, [])
 
+    def test_create_mod_rejects_missing_or_invalid_game_without_orphans(self) -> None:
+        from codlab.app import SessionError
+
+        with tempfile.TemporaryDirectory() as td:
+            api = create_app(Path(td) / "ws")
+            app = api.state.lab
+            app.config.paths["iw5"].install = None
+            app.config.paths["iw5"].storage = None
+
+            # Direct App.create_mod calls with missing or unknown game raise SessionError
+            # and leave zero orphaned mod folders on disk.
+            for bad_game in (None, "", "no_such_game"):
+                with self.assertRaises(SessionError):
+                    app.create_mod("Broken Mod", bad_game, from_stock=True)  # type: ignore[arg-type]
+                self.assertEqual(list(app.store.mods_dir.iterdir()), [])
+                self.assertEqual(app.list_mods(), [])
+
+            # Even if stock import fails for a valid game, no 0-version folder is left behind.
+            with mock.patch.object(app, "import_stock", side_effect=SessionError("missing stock files")):
+                with self.assertRaises(SessionError):
+                    app.create_mod("Import Failed", "iw5", from_stock=True)
+                self.assertEqual(list(app.store.mods_dir.iterdir()), [])
+                self.assertEqual(app.list_mods(), [])
+
+            # Verify HTTP POST /api/mods surfaces a clean 400 error and leaves 0 orphaned folders.
+            port = _free_port()
+            base = f"http://127.0.0.1:{port}"
+            server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
+            t = threading.Thread(target=server.run, daemon=True)
+            t.start()
+            deadline = time.monotonic() + 10.0
+            while not server.started and t.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(server.started)
+            try:
+                for bad_game in (None, "", "no_such_game"):
+                    code, resp = _req(base, "POST", "/api/mods", {"name": "Broken Mod", "game": bad_game, "fromStock": True})
+                    self.assertEqual(code, 400, resp)
+                    self.assertIn("error", resp)
+                    self.assertEqual(list(app.store.mods_dir.iterdir()), [])
+            finally:
+                server.should_exit = True
+                t.join(timeout=10)
+
 
 if __name__ == "__main__":
     unittest.main()

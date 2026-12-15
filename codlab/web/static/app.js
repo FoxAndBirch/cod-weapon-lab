@@ -6630,7 +6630,7 @@
       row.append(o);
     }
     const b = el('button', S.mods.length ? 'btn' : 'btn btn-primary', 'New mod');
-    b.onclick = () => $('#dlgNewMod').showModal();
+    b.onclick = () => $('#btnNewMod').click();
     row.append(b);
     e.append(row);
     host.append(e);
@@ -9696,12 +9696,13 @@
       // mod's game before it opens, so a no after that would leave the kept
       // session under the wrong schema. The form keeps what was typed.
       if (!(await okToLeaveUnsaved('the new mod'))) return;
+      const game = f.get('game') || S.game;
       toast('Importing stock weapon data. This can take a moment…');
       const mod = await post('/mods', {
-        name: f.get('name'), game: f.get('game'),
+        name: f.get('name'), game,
         description: f.get('description') || '', fromStock: f.get('fromStock') === 'on',
       });
-      S.game = f.get('game');
+      S.game = game;
       $('#gameSelect').value = S.game;
       await loadSchema();
       await openMod(mod.id, { confirmed: true });

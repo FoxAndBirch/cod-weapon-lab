@@ -4,6 +4,14 @@ All notable player-facing changes to **CoD Weapon Lab** for Call of Duty: Modern
 
 ---
 
+## v1.0.4: New Mod Creation Hotfix
+
+### Bug Fixes
+- **Empty-Screen "New mod" Button Fix:** Clicking **New mod** on the empty welcome screen now populates the game picker before opening the dialog (matching the top-bar button) and falls back to the active game when submitting, fixing the `"no adapter for game None"` error on first launch.
+- **No Orphaned Mod Folders on Failed Create:** `App.create_mod` now validates the selected game and loads stock weapon data before creating the mod directory on disk, so a missing game selection, invalid game ID, or failed stock import never leaves behind an empty 0-version folder.
+
+---
+
 ## v1.0.3: Full Plutonium AK-74u & Intervention Support + Install View Fix
 
 ### Plutonium-Added Weapons (AK-74u & Intervention)
