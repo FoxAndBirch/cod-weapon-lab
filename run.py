@@ -22,9 +22,10 @@ if str(HERE) not in sys.path:
 
 
 def _default_workspace() -> Path:
-    if getattr(sys, "frozen", False):
-        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(local) / "CodLab" / "workspace"
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    installed = Path(local) / "CodLab" / "workspace"
+    if getattr(sys, "frozen", False) or installed.is_dir():
+        return installed
     return HERE / "workspace"
 
 

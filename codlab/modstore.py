@@ -276,9 +276,12 @@ class Installed:
     # relpath -> backup location, for files that already existed
     backups: dict[str, str] = field(default_factory=dict)
     method: str = ""
+    # target path -> {"source", "sha256", "backup", "backupSha256"} for
+    # launcher-managed files (e.g. plutonium_common_mp.ff) that can be auto-restored.
+    patched_files: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def as_json(self) -> dict[str, Any]:
-        return {
+        out = {
             "game": self.game,
             "modId": self.mod_id,
             "version": self.version,
@@ -288,9 +291,17 @@ class Installed:
             "backups": self.backups,
             "method": self.method,
         }
+        if self.patched_files:
+            out["patchedFiles"] = self.patched_files
+        return out
 
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> "Installed":
+        raw_patched = d.get("patchedFiles")
+        patched = (
+            {str(k): dict(v) for k, v in raw_patched.items() if isinstance(v, dict)}
+            if isinstance(raw_patched, dict) else {}
+        )
         return cls(
             game=d["game"],
             mod_id=d["modId"],
@@ -300,6 +311,7 @@ class Installed:
             written=list(d.get("written", [])),
             backups=dict(d.get("backups", {})),
             method=d.get("method", ""),
+            patched_files=patched,
         )
 
 

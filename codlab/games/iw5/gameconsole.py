@@ -49,6 +49,19 @@ LOOPBACK = "127.0.0.1"
 #: for dvar "sv_maxclients"  Domain is any integer from 1 to 18``.
 MAX_CLIENTS_LIMIT = 18
 
+#: Per-game max client caps (IW5 stays 18; Plutonium T4 / World at War allows 64).
+MAX_CLIENTS_BY_GAME: dict[str, int] = {
+    "iw5mp": MAX_CLIENTS_LIMIT,
+    "iw5": MAX_CLIENTS_LIMIT,
+    "t4mp": 64,
+    "t4": 64,
+}
+
+
+def max_clients_limit(game: str = "iw5mp") -> int:
+    """Return the engine client cap for ``game`` (18 for IW5, 64 for T4)."""
+    return MAX_CLIENTS_BY_GAME.get(str(game or "iw5mp").lower(), MAX_CLIENTS_LIMIT)
+
 #: Internal flag used when spawning the console helper from a frozen executable.
 CONSOLE_HELPER_FLAG = "--codlab-console-helper"
 
@@ -90,19 +103,41 @@ def _split_args(command_line: str) -> list[str]:
     return [a.strip('"') for a in _ARG.findall(command_line)]
 
 
-def _parse_tasklist_pids(output: str) -> list[int]:
-    """Extract PIDs for ``PROCESS_NAME`` from ``tasklist /NH /FO CSV`` output."""
-    pids: list[int] = []
+def _classify_window_title(title: str) -> tuple[str, str]:
+    """Identify game ('t4mp' | 'iw5mp' | '') and kind from a visible window title only.
+
+    Never reads process command lines or memory.
+    """
+    low = (title or "").strip().lower()
+    kind = "dedicated" if ("dedicated" in low or "console" in low) else "client"
+    if "t4" in low or "world at war" in low:
+        return "t4mp", kind
+    if "iw5" in low or "mw3" in low or "modern warfare 3" in low:
+        return "iw5mp", kind
+    return "", kind
+
+
+def _parse_tasklist_instances(output: str) -> list[Instance]:
+    """Extract Plutonium instances from ``tasklist /V /NH /FO CSV`` output."""
+    out: list[Instance] = []
     for row in csv.reader(io.StringIO(output or "")):
         if len(row) < 2:
             continue
         if row[0].strip().lower() != PROCESS_NAME.lower():
             continue
         pid = _as_int(row[1].strip())
-        if pid is not None and pid > 0:
-            pids.append(pid)
-    pids.sort(reverse=True)
-    return pids
+        if pid is None or pid <= 0:
+            continue
+        title = row[8].strip() if len(row) >= 9 else ""
+        game, kind = _classify_window_title(title)
+        out.append(Instance(pid=pid, command_line="", game=game, kind=kind))
+    out.sort(key=lambda inst: inst.pid, reverse=True)
+    return out
+
+
+def _parse_tasklist_pids(output: str) -> list[int]:
+    """Extract PIDs for ``PROCESS_NAME`` from ``tasklist /NH /FO CSV`` output."""
+    return [inst.pid for inst in _parse_tasklist_instances(output)]
 
 
 def _as_int(value: str) -> int | None:
@@ -123,23 +158,21 @@ def is_game_running() -> bool:
 def list_instances() -> list[Instance]:
     """Every running Plutonium process, newest PID first.
 
-    Uses ``tasklist`` by image name only and never reads process command lines
-    so Weapon Lab never touches Plutonium account credentials.
+    Uses ``tasklist /V`` by image name and visible window title only, and never
+    reads process command lines so Weapon Lab never touches Plutonium account
+    credentials.
     """
     if os.name != "nt":
         return []
     try:
         proc = subprocess.run(
-            ["tasklist", "/FI", f"IMAGENAME eq {PROCESS_NAME}", "/NH", "/FO", "CSV"],
+            ["tasklist", "/V", "/FI", f"IMAGENAME eq {PROCESS_NAME}", "/NH", "/FO", "CSV"],
             capture_output=True, text=True, timeout=10,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ConsoleError(f"Could not list running games: {exc}") from exc
-    return [
-        Instance(pid=pid, command_line="", game="iw5mp", kind="client")
-        for pid in _parse_tasklist_pids(proc.stdout)
-    ]
+    return _parse_tasklist_instances(proc.stdout)
 
 
 def find_instance(pid: int | None = None, *, kind: str | None = None) -> Instance:
@@ -341,6 +374,8 @@ class DedicatedOptions:
     upnp: bool = False
     #: Extra `+set key value` pairs appended after the standard block.
     extra_set: dict = field(default_factory=dict)
+    #: Optional config file executed via `+exec <cfg>` (used by T4; IW5 auto-execs server.cfg).
+    exec_cfg: str | None = None
 
 
 def build_dedicated_args(game_path: str | Path, opts: DedicatedOptions,
@@ -358,9 +393,10 @@ def build_dedicated_args(game_path: str | Path, opts: DedicatedOptions,
     if not 1024 <= port <= 65535:
         raise ConsoleError(f"Port {port} is outside 1024-65535.")
     clients = int(opts.max_clients)
-    if not 1 <= clients <= MAX_CLIENTS_LIMIT:
+    limit = max_clients_limit(game)
+    if not 1 <= clients <= limit:
         raise ConsoleError(
-            f"sv_maxclients must be 1-{MAX_CLIENTS_LIMIT}; the engine rejects "
+            f"sv_maxclients must be 1-{limit} for {game}; the engine rejects "
             f"anything else outright.")
     host = _HOSTNAME_BAD.sub("", str(opts.hostname or "weaponlab-local")).strip()
     if not host:
@@ -372,6 +408,7 @@ def build_dedicated_args(game_path: str | Path, opts: DedicatedOptions,
             raise ConsoleError(f"{label} contains unsupported characters.")
         return val
 
+    is_t4 = str(game or "").lower() in ("t4mp", "t4")
     net_ip = _clean_arg_value("net_ip", str(opts.net_ip))
     args: list[str] = [game, f'"{_clean_arg_value("game_path", str(Path(game_path)))}"']
     if not opts.upnp:
@@ -381,8 +418,10 @@ def build_dedicated_args(game_path: str | Path, opts: DedicatedOptions,
         "+set", "net_ip", net_ip,
         "+set", "net_port", str(port),
         "+set", "sv_hostname", f'"{host}"',
-        "+set", "sv_maxclients", str(clients),
     ]
+    if is_t4:
+        args += ["+set", "ui_maxclients", str(clients)]
+    args += ["+set", "sv_maxclients", str(clients)]
     if opts.fs_game:
         args += ["+set", "fs_game", f'"{_clean_arg_value("fs_game", opts.fs_game)}"']
     # Appended before `+map`, because the bootstrapper wants the map last.
@@ -390,6 +429,12 @@ def build_dedicated_args(game_path: str | Path, opts: DedicatedOptions,
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(key)):
             raise ConsoleError(f"{key!r} is not a valid dvar name.")
         args += ["+set", str(key), f'"{_clean_arg_value(str(key), str(value))}"']
+    exec_cfg = getattr(opts, "exec_cfg", None)
+    if exec_cfg:
+        cfg_name = _clean_arg_value("exec_cfg", str(exec_cfg)).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", cfg_name):
+            raise ConsoleError(f"{cfg_name!r} is not a valid exec config filename.")
+        args += ["+exec", cfg_name]
     # The bootstrapper scans the command line for `map `/`devmap `/
     # `start_map_rotate` and warns that the server will never come up without
     # one, so this is not optional.
@@ -551,14 +596,17 @@ def split_startup_args(text: str) -> list[str]:
 def build_client_args(game_path: str | Path, opts: ClientOptions,
                       *, game: str = "iw5mp") -> list[str]:
     """The exact argument list for a LAN client launch (offline LAN mode only)."""
+    from ...config import sanitize_player_name
+
     args: list[str] = [game, f'"{Path(game_path)}"']
     if opts.lan:
         args.append("-lan")
     if not opts.upnp:
         args.append("-no-upnp")
-    name = _HOSTNAME_BAD.sub("", str(opts.name or "")).strip()
+    name = sanitize_player_name(opts.name, allow_unknown=True)
     if name:
-        args += ["+name", f'"{name}"']
+        name_flag = "-name" if str(game or "").lower() in ("t4mp", "t4") else "+name"
+        args += [name_flag, f'"{name}"']
     for token in opts.startup:
         if not _SAFE_LINE.match(str(token)):
             raise ConsoleError(f"Refusing to put {token!r} on the command line.")

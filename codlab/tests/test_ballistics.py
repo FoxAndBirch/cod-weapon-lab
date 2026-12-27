@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from codlab.ballistics.damage import DamageModel
-from codlab.ballistics.recoil import RecoilModel, one_burst
+from codlab.ballistics.recoil import RecoilModel, _GunKick, analyse as analyse_recoil, one_burst, simulate as simulate_recoil
 from codlab.ballistics.spread import BURST_COOLDOWN, SpreadModel, analyse as analyse_spread
 from codlab.games.iw5.adapter import DUAL_WIELD_TOKEN, IW5Adapter
 from codlab.model import Delta, Op, StatChange, Weapon
@@ -134,6 +134,89 @@ class BallisticsFixesTests(unittest.TestCase):
         self.assertEqual(info["fieldMap"]["reloadTime"], "reloadTimeAkimbo")
         self.assertEqual(info["fieldMap"]["sprintOutTime"], "sprintOutTimeAkimbo")
         self.assertNotIn("raiseTime", info["fieldMap"])
+
+    def test_gun_kick_integrator_direction_clamp_and_settle(self) -> None:
+        # Negative gunKickPitch kicks the muzzle UP (+aim_offset[1]);
+        # positive gunKickPitch dips it DOWN (-aim_offset[1]).
+        g_up = _GunKick(accel=650.0, speed_max=2000.0, speed_decay=32.0,
+                        static_decay=40.0, max_pitch=8.0, max_yaw=25.0)
+        g_up.fire(-40.0, -30.0, 1.0)
+        px, py = g_up.advance_peak(0.076)
+        self.assertGreater(py, 0.2, "negative gunKickPitch should kick muzzle up")
+        self.assertGreater(px, 0.1, "negative gunKickYaw should kick muzzle right")
+        # After sufficient recovery time, the deadzone settles it cleanly to 0.
+        g_up.advance(0.5)
+        self.assertTrue(g_up.is_settled)
+        self.assertEqual(g_up.aim_offset, (0.0, 0.0))
+
+        # Positive gunKickPitch (like stock ACR +5..+15) counter-dips downward.
+        g_down = _GunKick(accel=800.0, speed_max=2000.0, speed_decay=32.0,
+                          static_decay=40.0, max_pitch=8.0, max_yaw=25.0)
+        g_down.fire(15.0, 0.0, 1.0)
+        _, py_down = g_down.advance_peak(0.085)
+        self.assertLess(py_down, -0.05)
+
+        # Hard clamp at gunMaxPitch stops unbounded climb.
+        g_clamp = _GunKick(accel=10.0, speed_max=2000.0, speed_decay=0.0,
+                           static_decay=0.0, max_pitch=4.0, max_yaw=4.0)
+        g_clamp.fire(-500.0, 500.0, 1.0)
+        g_clamp.advance(0.1)
+        gx, gy = g_clamp.aim_offset
+        self.assertLessEqual(abs(gy), 4.0 + 1e-6)
+        self.assertLessEqual(abs(gx), 4.0 + 1e-6)
+
+    def test_recoil_channels_view_gun_and_combined_trace(self) -> None:
+        stats = {
+            "fireTime": 0.076,
+            "gunMaxPitch": 8.0,
+            "gunMaxYaw": 25.0,
+            "adsViewKickPitchMin": 20.0,
+            "adsViewKickPitchMax": 40.0,
+            "adsViewKickYawMin": -20.0,
+            "adsViewKickYawMax": 20.0,
+            "adsViewKickCenterSpeed": 1350.0,
+            "adsGunKickPitchMin": -60.0,
+            "adsGunKickPitchMax": -40.0,
+            "adsGunKickYawMin": -30.0,
+            "adsGunKickYawMax": 0.0,
+            "adsGunKickAccel": 600.0,
+            "adsGunKickSpeedMax": 2000.0,
+            "adsGunKickSpeedDecay": 20.0,
+            "adsGunKickStaticDecay": 20.0,
+        }
+        rm = RecoilModel.from_stats(stats)
+        # View channel matches default simulate() identically.
+        self.assertEqual(
+            simulate_recoil(rm, shots=10, ads=True, seed=7),
+            simulate_recoil(rm, shots=10, ads=True, seed=7, channel="view"),
+        )
+        av = analyse_recoil(rm, shots=10, ads=True, samples=30, channel="view")
+        ag = analyse_recoil(rm, shots=10, ads=True, samples=30, channel="gun")
+        ac = analyse_recoil(rm, shots=10, ads=True, samples=30, channel="combined")
+        self.assertEqual(av["channel"], "view")
+        self.assertEqual(ag["channel"], "gun")
+        self.assertEqual(ac["channel"], "combined")
+        self.assertGreater(ag["summary"]["maxClimbDeg"], 0.3)
+        self.assertGreater(ac["summary"]["totalClimbDeg"], av["summary"]["totalClimbDeg"])
+
+        burst = one_burst(rm, shots=10, ads=True, seed=7, channel="combined")
+        self.assertIn("trace", burst)
+        self.assertGreater(len(burst["trace"]), 30)
+        self.assertGreater(burst["peakGunPitchDeg"], 0.3)
+        # Trace rows are [t, vx, vy, vr, gx, gy] and monotonically non-decreasing in t.
+        ts = [row[0] for row in burst["trace"]]
+        self.assertEqual(ts, sorted(ts))
+        self.assertEqual(len(burst["trace"][0]), 6)
+        # Known-bad channel falls back cleanly to "view".
+        fb = analyse_recoil(rm, shots=5, ads=True, samples=5, channel="bogus")
+        self.assertEqual(fb["channel"], "view")
+
+    def test_shots_for_uses_clip_size_when_enabled(self) -> None:
+        from codlab.ballistics.analysis import _shots_for
+        self.assertEqual(_shots_for({"clipSize": 20}, {"shots": 30, "useMagSize": True}), 20)
+        self.assertEqual(_shots_for({"clipSize": 20}, {"shots": 30, "useMagSize": False}), 30)
+        self.assertEqual(_shots_for({"clipSize": 200}, {"shots": 30, "useMagSize": True}), 120)
+        self.assertEqual(_shots_for({}, {"shots": 18, "useMagSize": True}), 18)
 
 
 if __name__ == "__main__":

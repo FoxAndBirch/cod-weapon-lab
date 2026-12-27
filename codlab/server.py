@@ -56,15 +56,26 @@ def _index_html() -> str:
 
     A changed file is then a new URL, so even a copy cached before the
     no-cache header existed -- still fresh by the browser's own reckoning --
-    is never used for it again.
+    is never used for it again. Optional stylesheet/script tags whose file
+    is absent from this build are omitted cleanly so no 404 is requested.
     """
+    html = (WEB_DIR / "index.html").read_text("utf-8")
+    kept_lines: list[str] = []
+    for line in html.splitlines(keepends=True):
+        m = _STATIC_REF.search(line)
+        if m and not (WEB_DIR / "static" / m.group(2)).is_file():
+            if line.lstrip().startswith(("<link ", "<script ")):
+                continue
+        kept_lines.append(line)
+    html = "".join(kept_lines)
+
     def stamp(m: re.Match[str]) -> str:
         try:
             v = int((WEB_DIR / "static" / m.group(2)).stat().st_mtime)
         except OSError:
             return m.group(0)
         return f'{m.group(1)}{m.group(2)}?v={v}"'
-    return _STATIC_REF.sub(stamp, (WEB_DIR / "index.html").read_text("utf-8"))
+    return _STATIC_REF.sub(stamp, html)
 
 
 def create_app(workspace: str | Path) -> FastAPI:
@@ -338,6 +349,12 @@ def create_app(workspace: str | Path) -> FastAPI:
         # rows the stat editor leaves out until All fields is on.
         return app_state.field_habits(category)
 
+    @api.get("/api/session/fire-anims")
+    def fire_anims() -> Any:
+        # Stock ADS/hip/idle fire animations across the open game's weapons, for
+        # reinstating a gun's own fire anim or swapping with another gun's.
+        return app_state.fire_anims()
+
     @api.get("/api/session/variant/{name}")
     def variant(name: str, prof: str | None = Query(None)) -> Any:
         tokens = [t for t in (prof or "").split(",") if t]
@@ -487,7 +504,7 @@ def create_app(workspace: str | Path) -> FastAPI:
     @api.post("/api/bots/profile")
     def bots_profile(body: dict = Body(...)) -> Any:
         """What the Bot Warfare fork will do with the open mod's weapons."""
-        from .games.iw5 import botcal
+        botcal = app_state.botcal_for(body.get("game"))
         return botcal.panel(app_state, body)
 
     @api.post("/api/bots/weight")
@@ -523,7 +540,7 @@ def create_app(workspace: str | Path) -> FastAPI:
         excludable; the pick weight is that control, and deliberately cannot
         remove a gun from the game.
         """
-        from .games.iw5 import botcal
+        botcal = app_state.botcal_for()
 
         try:
             app_state.set_bot_exclusion(body.get("weapon"), body["item"],
@@ -534,13 +551,16 @@ def create_app(workspace: str | Path) -> FastAPI:
                 "never": sorted(botcal.EXCL_NEVER - {""})}
 
     @api.get("/api/bots/mod")
-    def bots_mod(checkGame: bool = Query(True)) -> Any:  # noqa: N803 - camelCase API
-        """What bot mod is on this machine. See codlab/botmod.py.
+    def bots_mod(
+        checkGame: bool = Query(True),  # noqa: N803 - camelCase API
+        game: str | None = Query(None),
+    ) -> Any:
+        """What bot mod is on this machine. See codlab/botmod.py and per-game adapters.
 
         The Bots tab's precondition: without it the tab offered to configure
         bots that need not exist, and said so in the present tense.
         """
-        return app_state.bot_mod(check_game=checkGame)
+        return app_state.bot_mod(check_game=checkGame, game_id=game)
 
     @api.post("/api/bots/updater")
     def bots_launch_updater() -> Any:
@@ -565,8 +585,17 @@ def create_app(workspace: str | Path) -> FastAPI:
         are the actionable part and a 500 would bury them in a stack trace.
         Only "no mod open" and "no pack to work on" are a 4xx, via SessionError.
         """
-        from .games.iw5 import botcal
+        botcal = app_state.botcal_for(body.get("game"))
         return botcal.deploy(app_state, body)
+
+    @api.post("/api/bots/export-gsc")
+    def bots_export_gsc(body: dict = Body(...)) -> Any:
+        """Export a game's generated bot weapon GSC table (e.g. T4 _bot_weapondata_t4.gsc)."""
+        return app_state.export_botcal_gsc(
+            game_id=body.get("game"),
+            out_path=body.get("path"),
+            body=body,
+        )
 
     @api.post("/api/bots/simulate")
     def bots_simulate(body: dict = Body(...)) -> Any:
@@ -617,11 +646,65 @@ def create_app(workspace: str | Path) -> FastAPI:
     def uninstall(body: dict = Body(...)) -> Any:
         return {"notes": app_state.uninstall(body["game"])}
 
+    @api.post("/api/install/reapply-plutonium")
+    def reapply_plutonium(body: dict = Body(default={})) -> Any:
+        game_id = str((body or {}).get("game") or "iw5")
+        return {"plutoniumPatch": app_state.reapply_plutonium_patch(game_id)}
+
     # -- driving a running game ------------------------------------------------
 
     @api.get("/api/game/instances")
     def game_instances() -> Any:
         return {"instances": app_state.game_instances()}
+
+    @api.get("/api/game/settings")
+    def game_settings(game: str | None = None) -> Any:
+        """Read the user's FOV and mouse sensitivity from players/config_mp.cfg."""
+        import re as _re
+        g = str(game or (app_state.project.game if app_state.project is not None else "iw5"))
+        out: dict[str, Any] = {
+            "game": g, "found": False, "path": None,
+            "cg_fov": 65.0, "cg_fovScale": 1.0,
+            "sensitivity": 5.0, "m_yaw": 0.022, "m_pitch": 0.022,
+        }
+        paths = app_state.config.paths.get(g)
+        if not paths:
+            return out
+        candidates = []
+        for base in (paths.storage, paths.install):
+            if not base:
+                continue
+            bp = Path(base)
+            for rel in ("players/config_mp.cfg", "players2/config_mp.cfg", "players/config.cfg"):
+                cand = bp / rel
+                if cand.is_file():
+                    candidates.append(cand)
+        if not candidates:
+            return out
+        cfg = candidates[0]
+        try:
+            txt = cfg.read_text("utf-8", errors="replace")
+        except OSError:
+            return out
+        bounds = {
+            "cg_fov": (45.0, 120.0),
+            "cg_fovScale": (0.5, 2.0),
+            "sensitivity": (0.1, 30.0),
+            "m_yaw": (0.005, 0.1),
+            "m_pitch": (0.005, 0.1),
+        }
+        for key, (lo, hi) in bounds.items():
+            m = _re.search(rf'(?im)^\s*seta?\s+{key}\s+"([^"]+)"', txt)
+            if m:
+                try:
+                    val = float(m.group(1))
+                    if lo <= val <= hi:
+                        out[key] = val
+                except ValueError:
+                    pass
+        out["found"] = True
+        out["path"] = str(cfg)
+        return out
 
     @api.post("/api/game/console")
     def game_console(body: dict = Body(...)) -> Any:
@@ -637,9 +720,16 @@ def create_app(workspace: str | Path) -> FastAPI:
         return app_state.send_install_commands(
             body["modId"], body.get("version"), pid=body.get("pid"))
 
+    def _active_game(body: dict) -> str:
+        if body.get("game"):
+            return str(body["game"])
+        if app_state.project is not None:
+            return str(app_state.project.game)
+        return "iw5"
+
     @api.post("/api/game/apply")
     def game_apply(body: dict = Body(...)) -> Any:
-        return app_state.apply_installed(body.get("game", "iw5"), pid=body.get("pid"))
+        return app_state.apply_installed(_active_game(body), pid=body.get("pid"))
 
     #: The API speaks camelCase; DedicatedOptions is a Python dataclass.
     _SERVER_KEYS = {"mapName": "map_name", "maxClients": "max_clients",
@@ -647,11 +737,11 @@ def create_app(workspace: str | Path) -> FastAPI:
 
     @api.post("/api/game/client/preview")
     def game_client_preview(body: dict = Body(...)) -> Any:
-        return app_state.preview_client(body.get("game", "iw5"), **_launch_options(body))
+        return app_state.preview_client(_active_game(body), **_launch_options(body))
 
     @api.post("/api/game/client")
     def game_client(body: dict = Body(...)) -> Any:
-        return app_state.launch_client(body.get("game", "iw5"), **_launch_options(body))
+        return app_state.launch_client(_active_game(body), **_launch_options(body))
 
     def _launch_options(body: dict) -> dict:
         return {k: v for k, v in body.items() if k != "game" and v is not None}
@@ -662,19 +752,20 @@ def create_app(workspace: str | Path) -> FastAPI:
 
     @api.post("/api/game/dedicated/preview")
     def game_dedicated_preview(body: dict = Body(...)) -> Any:
-        return app_state.preview_dedicated(body.get("game", "iw5"),
+        return app_state.preview_dedicated(_active_game(body),
                                            **_server_options(body))
 
     @api.post("/api/game/dedicated")
     def game_dedicated(body: dict = Body(...)) -> Any:
-        return app_state.launch_dedicated(body.get("game", "iw5"),
+        return app_state.launch_dedicated(_active_game(body),
                                           **_server_options(body))
 
     # -- weapon models (the Field Unit scope) ------------------------------
 
     @api.get("/api/weaponart/{game_id}/weapon/{name}")
-    def weapon_art(game_id: str, name: str, retry: bool = Query(False)) -> Any:
-        return app_state.weapon_art(game_id, name, retry=retry)
+    def weapon_art(game_id: str, name: str, variant: str | None = Query(None),
+                   retry: bool = Query(False)) -> Any:
+        return app_state.weapon_art(game_id, name, variant=variant, retry=retry)
 
     @api.get("/api/weaponart/{game_id}/figure")
     def figure_art(game_id: str, retry: bool = Query(False)) -> Any:
@@ -687,6 +778,10 @@ def create_app(workspace: str | Path) -> FastAPI:
     @api.get("/api/weaponart/{game_id}/model/{model}")
     def weapon_model(game_id: str, model: str) -> Any:
         return app_state.weapon_model(game_id, model)
+
+    @api.get("/api/weaponart/{game_id}/fireanim/{anim}")
+    def weapon_fire_anim(game_id: str, anim: str) -> Any:
+        return app_state.weapon_fire_anim(game_id, anim)
 
     @api.post("/api/import")
     def import_stock(body: dict = Body(...)) -> Any:

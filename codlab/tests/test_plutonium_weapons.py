@@ -289,6 +289,103 @@ class PlutoniumWeaponsTests(unittest.TestCase):
             self.assertEqual(mesh["tris"], 2)
             self.assertEqual(mesh["bounds"], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 
+    def test_ensure_plutonium_patch_reapplies_reverted_and_guards_upstream_update(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ws = root / "workspace"
+            storage = root / "pluto" / "storage" / "iw5"
+            (storage / "zone").mkdir(parents=True)
+            bk_dir = ws / "backups" / "iw5" / "20261222-155731"
+            bk_dir.mkdir(parents=True)
+
+            head = b"IWffu100" + struct.pack("<IBQ", 2000, 0, 0)
+            stock_bytes = head + b"STOCK-PLUTONIUM-COMMON-BYTES"
+            patched_bytes = head + b"PATCHED-AK74U-SPREAD-ZERO-BYTES"
+            upstream_bytes = head + b"NEW-UPSTREAM-PLUTONIUM-UPDATE-BYTES"
+
+            live = storage / "zone" / "plutonium_common_mp.ff"
+            backup = bk_dir / "stock_plutonium_common_mp.ff"
+            saved_patched = bk_dir / "patched-plutonium_common_mp.ff"
+            backup.write_bytes(stock_bytes)
+            saved_patched.write_bytes(patched_bytes)
+
+            patched_sha = zonepeek._sha256_file(saved_patched)
+            stock_sha = zonepeek._sha256_file(backup)
+
+            entry = {
+                "game": "iw5",
+                "modId": "mw3-mod-1",
+                "version": 65,
+                "method": "core_patch",
+                "written": [str(live)],
+                "backups": {str(live): str(backup)},
+                "patchedFiles": {
+                    str(live): {
+                        "source": str(saved_patched),
+                        "sha256": patched_sha,
+                        "backup": str(backup),
+                        "backupSha256": stock_sha,
+                    }
+                },
+            }
+            (ws / "installed.json").write_text(
+                json.dumps({"schema": 1, "entries": [entry]}), encoding="utf-8"
+            )
+            (storage / ".weaponlab-installed.json").write_text(
+                json.dumps({
+                    "game": "iw5", "modId": "mw3-mod-1", "version": 65,
+                    "method": "core_patch", "workspace": str(ws),
+                    "patchedFiles": entry["patchedFiles"],
+                }),
+                encoding="utf-8",
+            )
+
+            # 1. Known-good: live already patched -> state=ok, reapplied=False
+            live.write_bytes(patched_bytes)
+            st_ok = zonepeek.ensure_plutonium_patch(storage=storage)
+            self.assertIsNotNone(st_ok)
+            self.assertEqual(st_ok["state"], "ok")
+            self.assertFalse(st_ok["reapplied"])
+
+            # 2. Reverted to stock by Plutonium launcher -> inspect says reverted, ensure re-applies!
+            live.write_bytes(stock_bytes)
+            st_rev = zonepeek.inspect_plutonium_patch(storage=storage)
+            self.assertEqual(st_rev["state"], "reverted")
+            st_fixed = zonepeek.ensure_plutonium_patch(storage=storage)
+            self.assertEqual(st_fixed["state"], "ok")
+            self.assertTrue(st_fixed["reapplied"])
+            self.assertEqual(live.read_bytes(), patched_bytes)
+
+            # 3. Known-bad / safety guard: Plutonium ships a newer upstream file -> NEVER overwrite!
+            live.write_bytes(upstream_bytes)
+            st_up = zonepeek.ensure_plutonium_patch(storage=storage)
+            self.assertEqual(st_up["state"], "updated_upstream")
+            self.assertFalse(st_up["reapplied"])
+            self.assertEqual(live.read_bytes(), upstream_bytes)
+
+            # 4. Legacy install fallback (no patchedFiles key; uses cache/iw5/build-core-patch/)
+            cache_built = ws / "cache" / "iw5" / "build-core-patch" / "plutonium_common_mp.ff"
+            cache_built.parent.mkdir(parents=True)
+            cache_built.write_bytes(patched_bytes)
+            legacy_entry = {k: v for k, v in entry.items() if k != "patchedFiles"}
+            (ws / "installed.json").write_text(
+                json.dumps({"schema": 1, "entries": [legacy_entry]}), encoding="utf-8"
+            )
+            (storage / ".weaponlab-installed.json").write_text(
+                json.dumps({
+                    "game": "iw5", "modId": "mw3-mod-1", "version": 65,
+                    "method": "core_patch", "workspace": str(ws),
+                }),
+                encoding="utf-8",
+            )
+            live.write_bytes(stock_bytes)
+            st_leg = zonepeek.ensure_plutonium_patch(storage=storage)
+            self.assertEqual(st_leg["state"], "ok")
+            self.assertTrue(st_leg["reapplied"])
+            self.assertEqual(live.read_bytes(), patched_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

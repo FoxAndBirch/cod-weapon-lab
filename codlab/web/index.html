@@ -92,7 +92,7 @@
     <button id="btnNewMod"  class="btn">New mod</button>
     <button id="btnSave"    class="btn btn-primary">Save version</button>
     <button id="btnInstall" class="btn btn-accent">Install</button>
-    <button id="btnGame" class="btn" title="Launch MW3 (LAN) or apply mod to a running game">Game</button>
+    <button id="btnGame" class="btn" title="Launch game (LAN) or apply mod to a running game">Game</button>
     <button id="btnSettings" class="btn btn-icon" title="Settings">&#9881;</button>
   </div>
 </header>
@@ -137,6 +137,11 @@
         <h1 id="weaponTitle">No mod open</h1>
         <p id="weaponSubtitle" class="muted"></p>
       </div>
+      <div class="field-search" id="fieldSearchWrap" hidden>
+        <input id="fieldSearch" class="search" type="search" placeholder="Search fields…" autocomplete="off"
+               title="Filter fields by label, CoD stat name (e.g. adsGunKick, locHead, minDamageRange), or description. Press Esc to clear.">
+        <span id="fieldSearchNote" class="field-search-note"></span>
+      </div>
       <!-- Every stat row, or only the ones worth reading: app.js isCommon().
            For the session; the default is in Settings. -->
       <label class="check fields-toggle" id="allFieldsToggle" hidden
@@ -146,6 +151,7 @@
       <nav class="tabs" id="tabs">
         <button class="tab is-active" data-tab="stats">Stats</button>
         <button class="tab" data-tab="graphs">Graphs</button>
+        <button class="tab" data-tab="range">Range</button>
         <button class="tab" data-tab="variants">Variants</button>
       </nav>
     </div>
@@ -209,11 +215,24 @@
 
         <section class="graph-section" id="secRecoil">
           <h2 class="graph-section-head">Recoil
-            <span class="graph-section-note">view kick only (gun kick moves the
-              model, not the bullets); one burst also throws each round inside
-              its spread cone</span></h2>
+            <span class="graph-section-note">view kick rotates the camera; gun
+              kick pitches &amp; yaws the sights on a 5 ms spring; combined
+              shows both together</span></h2>
           <div class="chart-controls" id="recoilControls"></div>
           <div class="chart-grid">
+            <figure class="chart-card chart-card-wide">
+              <figcaption>Visual recoil &amp; sight preview<span class="cap-note" id="chartSightNote"></span>
+                <span class="cap-actions">
+                  <button id="btnSightMode" class="btn btn-ghost btn-sm" title="Switch between combined recoil, gun kick only, and view kick only">Combined</button>
+                  <button id="btnSightReticle" class="btn btn-ghost btn-sm" title="Switch between 3D iron sights and 3D red-dot sight (when available on this gun)">3D irons</button>
+                  <button id="btnSightHold" class="btn btn-ghost btn-sm" aria-pressed="false" title="Counter the average climb like pulling down on the mouse, isolating shake and visual recoil">Hold aim</button>
+                  <button id="btnSightSpeed" class="btn btn-ghost btn-sm" title="Cycle playback speed (1x / 0.5x / 0.25x)">1×</button>
+                  <button id="btnSightPlay" class="btn btn-ghost btn-sm" data-anim="burst" aria-pressed="true">Pause</button>
+                  <button id="btnSightRoll" class="btn btn-ghost btn-sm">Fire again</button>
+                </span>
+              </figcaption>
+              <canvas id="chartRecoilSight"></canvas>
+            </figure>
             <figure class="chart-card chart-card-tall">
               <figcaption>Shot pattern &amp; recoil envelope<span class="cap-note" id="chartRecoilNote"></span></figcaption>
               <!-- chart-fill: the canvas takes the card's stretch (surface() in charts.js) -->
@@ -287,6 +306,37 @@
           </div>
         </section>
 
+      </div>
+
+      <div class="pane pane-range" data-pane="range">
+        <div class="range-bar">
+          <div class="range-controls">
+            <button id="btnRangeReticle" class="btn btn-ghost btn-sm" data-sight="reticle" type="button"
+                    title="Switch between 3D iron sights and 3D red-dot sight (when available)">3D irons</button>
+            <button id="btnRangeStrafe" class="btn btn-ghost btn-sm" type="button" aria-pressed="false"
+                    title="Make the 20m soldier strafe left and right">Strafe 20m</button>
+            <button id="btnRangeSound" class="btn btn-ghost btn-sm is-on" type="button" aria-pressed="true"
+                    title="Toggle synthesized gunshot and hitmarker sound">Sound on</button>
+            <button id="btnRangeAmmo" class="btn btn-ghost btn-sm" type="button" aria-pressed="false"
+                    title="Fire endlessly without reloading">∞ Ammo</button>
+            <label class="range-sens" title="MW3 mouse sensitivity (auto-loaded from players/config_mp.cfg)">Sens
+              <input id="rangeSens" type="range" min="0.2" max="10" step="0.1" value="1.0">
+              <span id="rangeSensVal" class="val">1.0</span>
+            </label>
+            <label class="range-sens" title="MW3 cg_fovScale (auto-loaded from players/config_mp.cfg)">FOV×
+              <input id="rangeFovScale" type="range" min="0.65" max="1.60" step="0.05" value="1.00">
+              <span id="rangeFovInfo" class="val">1.00</span>
+            </label>
+            <button id="btnRangeClearWall" class="btn btn-ghost btn-sm" type="button"
+                    title="Clear bullet holes from the spray wall (X)">Clear wall</button>
+            <button id="btnRangeReset" class="btn btn-ghost btn-sm" type="button"
+                    title="Reset targets, spray wall, and accuracy stats (C)">Reset</button>
+          </div>
+          <span class="range-hint muted">Click viewport to lock mouse · LMB fire · RMB ADS · Q toggle ADS · R reload · X clear wall · Esc unlock</span>
+        </div>
+        <figure class="chart-card range-card">
+          <canvas id="rangeCanvas"></canvas>
+        </figure>
       </div>
 
       <div class="pane" data-pane="variants">
@@ -689,6 +739,7 @@
 
 <script src="/static/charts.js"></script>
 <script src="/static/modelscope.js"></script>
+<script src="/static/range.js"></script>
 <script src="/static/acid-fx.js"></script>
 <script src="/static/app.js"></script>
 </body>

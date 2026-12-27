@@ -21,9 +21,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..app import App
 
 RECOIL_NOTE = (
-    "View kick only: the part that actually moves your aim. Gun kick moves the "
-    "weapon model on screen and never changes where bullets go; it is listed in "
-    "the stats but deliberately not plotted here."
+    "View kick rotates the camera (moving your aim); gun kick pitches and yaws "
+    "the weapon model on a 5 ms spring-damper (visual recoil); combined sums both."
 )
 SPREAD_NOTE = (
     "Fire-add and decay act on the engine's normalised 0–1 spread scale, not on "
@@ -99,21 +98,41 @@ def _targets(app: "App", body: Mapping[str, Any]) -> list[tuple[str, dict[str, A
 
 
 def _one_burst(stats: Mapping[str, Any], *, shots: int, ads: bool,
-               seed: int | None, stance: str) -> dict[str, Any]:
-    """One trigger pull as it lands: the kick plus each round's spread draw."""
+               seed: int | None, stance: str, channel: str = "view") -> dict[str, Any]:
+    """One trigger pull as it lands: the kick, spread draw, and continuous trace."""
     try:
         pellets = int(float(stats.get("shotCount", 1) or 1))
     except (TypeError, ValueError):
         pellets = 1
     return one_burst(RecoilModel.from_stats(stats), shots=shots, ads=ads,
                      seed=seed, spread=SpreadModel.from_stats(stats),
-                     stance=stance, pellets=pellets)
+                     stance=stance, pellets=pellets, channel=channel)
+
+
+def _shots_for(stats: Mapping[str, Any], body: Mapping[str, Any]) -> int:
+    """How many rounds to simulate for one weapon.
+
+    When ``useMagSize`` is enabled (the UI default), each weapon fires its own
+    composed ``clipSize`` (clamped to 1..120 so LMG belts stay fast), falling
+    back to ``body["shots"]`` when a weapon has no clip size.
+    """
+    fallback = max(1, min(120, int(body.get("shots", 30) or 30)))
+    if body.get("useMagSize"):
+        try:
+            clip = int(round(float(stats.get("clipSize") or 0)))
+        except (TypeError, ValueError):
+            clip = 0
+        if clip > 0:
+            return max(1, min(120, clip))
+    return fallback
 
 
 def recoil(app: "App", body: Mapping[str, Any]) -> dict[str, Any]:
-    shots = int(body.get("shots", 30))
     samples = int(body.get("samples", 300))
     ads = body.get("mode") == "ads"
+    channel = str(body.get("channel") or "view").strip().lower()
+    if channel not in ("view", "gun", "combined"):
+        channel = "view"
     # The single burst is seeded by the caller so that re-rolling it is the
     # client's decision: without that, every unrelated redraw would silently
     # deal a new pattern and nothing on the page would hold still.
@@ -121,17 +140,18 @@ def recoil(app: "App", body: Mapping[str, Any]) -> dict[str, Any]:
     stance = body.get("stance") or "stand"
     series = []
     for i, (label, stats) in enumerate(_targets(app, body)):
+        shots = _shots_for(stats, body)
         model = RecoilModel.from_stats(stats)
         a = analyse_recoil(model, shots=shots, ads=ads, samples=samples,
-                           seed=1 + i * 977)
+                           seed=1 + i * 977, channel=channel)
         # Each weapon gets its own offset from the shared seed, or they would
         # all pull the identical "random" burst and look correlated.
         a["burst"] = _one_burst(
-            stats, shots=shots, ads=ads, stance=stance,
+            stats, shots=shots, ads=ads, stance=stance, channel=channel,
             seed=None if burst_seed is None else int(burst_seed) + i * 7919)
         series.append({"label": label, **a})
     return {"series": series, "note": RECOIL_NOTE, "units": "degrees",
-            "mode": "ads" if ads else "hip"}
+            "mode": "ads" if ads else "hip", "channel": channel}
 
 
 def burst(app: "App", body: Mapping[str, Any]) -> dict[str, Any]:
@@ -142,30 +162,45 @@ def burst(app: "App", body: Mapping[str, Any]) -> dict[str, Any]:
     produce one of them would be absurd. This is a few thousand floating point
     operations; the round trip costs more than the simulation.
     """
-    shots = int(body.get("shots", 30))
     ads = body.get("mode") == "ads"
+    channel = str(body.get("channel") or "view").strip().lower()
+    if channel not in ("view", "gun", "combined"):
+        channel = "view"
     seed = body.get("burstSeed")
     stance = body.get("stance") or "stand"
     series = []
     for i, (label, stats) in enumerate(_targets(app, body)):
+        shots = _shots_for(stats, body)
         series.append({"label": label, "burst": _one_burst(
-            stats, shots=shots, ads=ads, stance=stance,
+            stats, shots=shots, ads=ads, stance=stance, channel=channel,
             seed=None if seed is None else int(seed) + i * 7919)})
-    return {"series": series, "mode": "ads" if ads else "hip"}
+    return {"series": series, "mode": "ads" if ads else "hip", "channel": channel}
 
 
 def spread(app: "App", body: Mapping[str, Any]) -> dict[str, Any]:
+    base_duration = float(body.get("duration", 2.0))
+    use_mag = bool(body.get("useMagSize"))
     kwargs = dict(
         stance=body.get("stance", "stand"),
         moving=bool(body.get("moving", False)),
-        duration=float(body.get("duration", 2.0)),
+        duration=base_duration,
         fov=float(body.get("fov", 65)),
         screen_height=int(body.get("screenHeight", 1080)),
         distance_m=float(body.get("distance", 10)),
     )
     series = []
     for label, stats in _targets(app, body):
-        series.append({"label": label, **analyse_spread(SpreadModel.from_stats(stats), **kwargs)})
+        sm = SpreadModel.from_stats(stats)
+        per_kwargs = kwargs
+        if use_mag:
+            try:
+                clip = int(round(float(stats.get("clipSize") or 0)))
+            except (TypeError, ValueError):
+                clip = 0
+            if clip > 0:
+                mag_s = sum(sm.gap_after(j) for j in range(max(0, min(120, clip) - 1))) + 0.001
+                per_kwargs = dict(kwargs, duration=max(0.05, min(6.0, mag_s)))
+        series.append({"label": label, **analyse_spread(sm, **per_kwargs)})
 
     # A player-sized reference box at the quoted distance, so the crosshair
     # picture is judged against something real rather than in the abstract.

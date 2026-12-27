@@ -358,9 +358,17 @@ select { min-width: 130px; }
 }
 .tab:hover { color: var(--text); }
 .tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
-/* The All fields switch: against the tabs, not midway along the head. */
+/* Field search + All fields switch: right-aligned against the tabs. */
+.field-search {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 6px auto; min-width: 0;
+}
+.field-search[hidden] { display: none; }
+.field-search .search { width: 190px; max-width: 240px; padding: 4px 8px; font-size: 12px; }
+.field-search-note { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+.field-search-empty { display: flex; align-items: center; gap: 8px; }
 .fields-toggle {
-  margin: 0 0 8px auto; font-size: 12px; color: var(--text-dim);
+  margin: 0 0 8px 0; font-size: 12px; color: var(--text-dim);
   white-space: nowrap; cursor: pointer;
 }
 /* The count goes left of the switch: the label is pinned to the tabs by its
@@ -569,6 +577,24 @@ select { min-width: 130px; }
 .stat-input { width: 100%; text-align: right; font-family: var(--mono); font-size: 12px; }
 .stat-input.is-delta { border-color: var(--accent-dim); }
 
+.stat-row.is-fire-anim {
+  grid-template-columns: minmax(170px, 1.1fr) minmax(175px, 1.1fr) minmax(190px, 1.35fr) auto 26px;
+}
+.stat-row.is-fire-anim.has-compare {
+  grid-template-columns: minmax(150px, 1fr) minmax(155px, 1fr) minmax(180px, 1.25fr) auto auto 26px;
+}
+.stat-row.is-fire-anim > input.stat-input { text-align: left; }
+.fire-anim-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fire-anim-select {
+  flex: 1 1 0; min-width: 120px; width: 100%;
+  font-family: var(--mono); font-size: 12px;
+  background: var(--bg-inset); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px;
+  padding: 4px 6px;
+}
+.fire-anim-reinstate { flex: none; white-space: nowrap; }
+.fire-anim-reinstate:disabled { opacity: 0.55; cursor: default; }
+
 .stat-slider { width: 100%; accent-color: var(--accent); }
 /* min / track / max. `minmax(0, 1fr)` on the middle track and not `1fr`: a
    range input has an intrinsic minimum width, and a bare `1fr` lets it push
@@ -745,12 +771,51 @@ select { min-width: 130px; }
   padding: 10px 12px 12px; min-width: 0;
 }
 .chart-card-tall { grid-row: span 2; }
+.chart-card-wide { grid-column: 1 / -1; }
 .chart-card figcaption {
   font-weight: 600; margin-bottom: 8px;
-  display: flex; align-items: baseline; gap: 8px;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
 }
 .cap-note { font-weight: 400; font-size: 11px; color: var(--text-faint); }
-.cap-actions { margin-left: auto; display: flex; gap: 4px; }
+.cap-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cap-actions .btn.is-on {
+  background: var(--accent-soft, rgba(240, 160, 75, 0.16));
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ── interactive 3D firing range ─────────────────────────────── */
+.pane-range.is-active {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 14px 12px; overflow: hidden;
+}
+.range-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg-raised);
+}
+.range-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.range-controls .btn.is-on {
+  background: var(--accent-soft, rgba(240, 160, 75, 0.16));
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.range-sens {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--text-dim); margin: 0 4px;
+}
+.range-sens input[type="range"] { width: 82px; }
+.range-sens .val { font-family: var(--mono); min-width: 28px; color: var(--text); }
+.range-fov { font-family: var(--mono); font-size: 11px; margin: 0 4px; }
+.range-hint { margin-left: auto; font-size: 11px; font-family: var(--mono); }
+.range-card {
+  flex: 1 1 0; min-height: 0; padding: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+#rangeCanvas {
+  width: 100%; height: 100%; flex: 1 1 0; min-height: 0; display: block;
+  cursor: crosshair; user-select: none;
+}
 .cap-note.is-warn { color: var(--warn); }
 .chart-card canvas { width: 100%; display: block; }
 /* A tall card is stretched to the two short cards beside it; its canvas sits
@@ -1599,6 +1664,25 @@ button.chip { font: inherit; font-size: 12px; }
   font-size: 12px; line-height: 1.5; cursor: pointer;
 }
 .install-acknowledgement input { margin-top: 2px; flex: none; }
+.install-bots-opt {
+  display: flex; gap: 9px; align-items: flex-start; margin-top: 14px;
+  padding: 10px 13px; border-radius: 7px;
+  border: 1px solid var(--border-hi, #3a4654); background: var(--surface, #171b22); color: var(--fg, #e6edf3);
+  font-size: 12px; line-height: 1.5; cursor: pointer;
+}
+.install-bots-opt input { margin-top: 2px; flex: none; }
+.install-name-opt {
+  display: flex; gap: 10px; align-items: center; margin-top: 10px;
+  padding: 9px 13px; border-radius: 7px;
+  border: 1px solid #6b551a; background: #241c0c; color: #ffe6a8;
+  font-size: 12px; line-height: 1.4;
+}
+.install-name-opt .install-name-lbl { flex: none; font-weight: 600; }
+.install-name-opt input {
+  flex: 1; min-width: 0; padding: 5px 8px; border-radius: 5px;
+  border: 1px solid var(--border-hi, #3a4654); background: var(--bg, #0d1117); color: var(--fg, #e6edf3);
+  font: inherit;
+}
 
 /* ── managing mods ────────────────────────────────────────────── */
 

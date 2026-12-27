@@ -1452,6 +1452,710 @@
     container.append(el);
   }
 
+  /* ── animated first-person sight / visual recoil simulator ───── */
+
+  /** Interpolate a compact [t, vx, vy, vr, gx, gy] trace at time `t`. */
+  function sampleTrace(trace, t) {
+    if (!trace || !trace.length) return { t, vx: 0, vy: 0, vr: 0, gx: 0, gy: 0 };
+    if (t <= trace[0][0]) {
+      const r = trace[0];
+      return { t, vx: r[1], vy: r[2], vr: r[3], gx: r[4], gy: r[5] };
+    }
+    const last = trace[trace.length - 1];
+    if (t >= last[0]) {
+      return { t, vx: last[1], vy: last[2], vr: last[3], gx: last[4], gy: last[5] };
+    }
+    let lo = 0, hi = trace.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (trace[mid][0] <= t) lo = mid; else hi = mid;
+    }
+    const a = trace[lo], b = trace[hi];
+    const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+    return {
+      t,
+      vx: a[1] + (b[1] - a[1]) * f,
+      vy: a[2] + (b[2] - a[2]) * f,
+      vr: a[3] + (b[3] - a[3]) * f,
+      gx: a[4] + (b[4] - a[4]) * f,
+      gy: a[5] + (b[5] - a[5]) * f,
+    };
+  }
+
+  /** Smooth average view-kick offset at `t`, for "Hold on target" mode. */
+  function sampleHoldComp(item, t) {
+    const pts = (item.burst && item.burst.points) || [];
+    if (!pts.length) return { x: 0, y: 0 };
+    const mean = item.viewMean || item.mean || [];
+    const lastShotT = pts[pts.length - 1].t || 0;
+    const endT = (item.burst && item.burst.traceDurationMs ? item.burst.traceDurationMs / 1000 : lastShotT + 0.5);
+    if (t <= 0) return { x: 0, y: 0 };
+    const atIdx = (idx) => {
+      if (mean[idx]) return { x: mean[idx].yaw || 0, y: mean[idx].pitch || 0 };
+      return { x: pts[idx].aimYaw || 0, y: pts[idx].aimPitch || 0 };
+    };
+    if (t >= lastShotT) {
+      const end = atIdx(pts.length - 1);
+      const tail = Math.max(0.15, endT - lastShotT);
+      const fade = Math.max(0, 1 - (t - lastShotT) / tail);
+      return { x: end.x * fade, y: end.y * fade };
+    }
+    let lo = 0, hi = pts.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].t <= t) lo = mid; else hi = mid;
+    }
+    const a = pts[lo], b = pts[hi];
+    const f = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
+    const ma = atIdx(lo), mb = atIdx(hi);
+    return { x: ma.x + (mb.x - ma.x) * f, y: ma.y + (mb.y - ma.y) * f };
+  }
+
+  /**
+   * Live first-person visual recoil & combined recoil simulator.
+   *
+   * Draws a range silhouette at exact angular scale, kicks and rolls the world
+   * by view kick, and independently pitches/yaws the weapon sight (red dot or
+   * parallax iron sights) by the engine's 5 ms gun-kick spring-damper.
+   * When two or more weapons are active, splits into two synchronized panes so
+   * an edited gun can be dialed in directly beside a stock reference gun.
+   */
+  class SightSimChart {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.spec = null;
+      this.cycle = 1.5;
+      this._raf = null;
+      this._lastNow = 0;
+      this._clock = 0;
+      this._scrub = false;
+      this._wireScrub();
+    }
+
+    configure() { return this; }
+    stopAnim() { this.stop(); return this; }
+
+    _wireScrub() {
+      if (this._wired) return;
+      this._wired = true;
+      const c = this.canvas;
+      const onBar = (e) => {
+        const r = c.getBoundingClientRect();
+        const y = e.clientY - r.top;
+        return y >= r.height - 28;
+      };
+      const seekEvent = (e) => {
+        const r = c.getBoundingClientRect();
+        const bx0 = 24, bx1 = Math.max(bx0 + 10, r.width - 24);
+        const frac = Math.max(0, Math.min(1, (e.clientX - r.left - bx0) / (bx1 - bx0)));
+        this.seek(frac * this.cycle);
+      };
+      c.addEventListener('pointerdown', (e) => {
+        if (!this.spec || !onBar(e)) return;
+        e.stopPropagation();
+        this._scrub = true;
+        c.setPointerCapture(e.pointerId);
+        seekEvent(e);
+      });
+      c.addEventListener('pointermove', (e) => {
+        if (!this._scrub) return;
+        e.stopPropagation();
+        seekEvent(e);
+      });
+      const done = (e) => {
+        if (!this._scrub) return;
+        this._scrub = false;
+        e.stopPropagation();
+      };
+      c.addEventListener('pointerup', done);
+      c.addEventListener('pointercancel', done);
+      c.addEventListener('click', (e) => {
+        if (onBar(e)) e.stopPropagation();
+      });
+    }
+
+    draw(spec) {
+      const keep = this.spec && spec.resume;
+      this.spec = spec;
+      const series = (spec.series || []).filter((x) => x.burst && x.burst.points && x.burst.points.length);
+      const maxDur = Math.max(0.4, ...series.map((x) => {
+        const b = x.burst;
+        return (b.traceDurationMs || (b.durationMs + 550)) / 1000;
+      }));
+      this.cycle = maxDur + 0.45;
+      if (!keep) this._clock = 0;
+      this._clock = Math.min(this._clock, this.cycle);
+      this._lastNow = now();
+      this.stop();
+      this._paint();
+      if (spec.playing !== false && series.length) this._loop();
+      return this;
+    }
+
+    stop() {
+      this._gen = (this._gen || 0) + 1;
+      if (this._raf !== null) global.cancelAnimationFrame(this._raf);
+      this._raf = null;
+      if (this._onFocus) {
+        global.removeEventListener('focus', this._onFocus);
+        document.removeEventListener('visibilitychange', this._onFocus);
+        this._onFocus = null;
+      }
+    }
+
+    get clock() { return this._clock; }
+    get playing() { return this._raf !== null; }
+
+    setPlaying(on) {
+      if (!this.spec) return;
+      this.spec.playing = on;
+      if (on) { this._lastNow = now(); this._loop(); }
+      else { this.stop(); this._paint(); }
+    }
+
+    showAll() {
+      this.stop();
+      // Park near peak activity (middle of burst) rather than at rest t=end
+      if (this.spec && this.spec.series && this.spec.series.length) {
+        const b = this.spec.series[0].burst;
+        const fireS = b ? ((b.fireDurationMs || b.durationMs || 500) / 1000) : 0.5;
+        this._clock = Math.min(this.cycle, Math.max(0.03, fireS * 0.45));
+      }
+      this._paint();
+      return this;
+    }
+
+    seek(t) {
+      this._clock = Math.max(0, Math.min(this.cycle, t));
+      this._lastNow = now();
+      this._paint();
+    }
+
+    _loop() {
+      this.stop();
+      const gen = ++this._gen;
+      this._lastNow = now();
+      const tick = () => {
+        if (gen !== this._gen) return;
+        if (!this.canvas.isConnected) { this.stop(); return; }
+        if (document.hidden || !document.hasFocus()) {
+          this._raf = null;
+          if (!this._onFocus) {
+            this._onFocus = () => {
+              if (gen !== this._gen || !this.canvas.isConnected) return;
+              if (document.hidden || !document.hasFocus()) return;
+              this._lastNow = now();
+              this._raf = global.requestAnimationFrame(tick);
+            };
+            global.addEventListener('focus', this._onFocus);
+            document.addEventListener('visibilitychange', this._onFocus);
+          }
+          return;
+        }
+        const tNow = now();
+        const dt = Math.min(0.06, Math.max(0, (tNow - this._lastNow) / 1000));
+        this._lastNow = tNow;
+        if (!this._scrub) {
+          const speed = (this.spec && this.spec.speed) || 1;
+          const prev = this._clock;
+          this._clock = (this._clock + dt * speed) % this.cycle;
+          const looped = this._clock < prev - this.cycle * 0.5;
+          this._paint();
+          this._raf = global.requestAnimationFrame(tick);
+          if (looped && this.spec && this.spec.onLoop) this.spec.onLoop();
+          return;
+        }
+        this._paint();
+        this._raf = global.requestAnimationFrame(tick);
+      };
+      this._raf = global.requestAnimationFrame(tick);
+    }
+
+    _pickPanes(series) {
+      if (series.length <= 1) return series;
+      // Always keep the currently-edited gun in the left pane so adjustments
+      // are immediately visible beside the comparison gun on the right.
+      const primary = series.find((s) => s.editing) || series[0];
+      const others = series.filter((s) => s !== primary);
+      const hi = this.spec && this.spec.highlight;
+      let second = others[0];
+      if (hi && hi !== primary.label) {
+        const found = others.find((s) => s.label === hi);
+        if (found) second = found;
+      }
+      return second ? [primary, second] : [primary];
+    }
+
+    _paint() {
+      const spec = this.spec;
+      if (!spec) return;
+      const s = surface(this.canvas, spec.height || 340);
+      const { ctx, w, h } = s;
+      const t = theme();
+      const valid = (spec.series || []).filter((x) => x.burst && x.burst.points && x.burst.points.length);
+
+      ctx.fillStyle = t.plot;
+      ctx.fillRect(0, 0, w, h);
+
+      if (!valid.length) {
+        ctx.font = t.mono;
+        ctx.fillStyle = t.faint;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('No burst trace available', w / 2, h / 2);
+        return;
+      }
+
+      const barH = 28;
+      const vh = Math.max(120, h - barH);
+      const panes = this._pickPanes(valid);
+      const split = panes.length === 2 && w >= 420;
+      const shown = split ? panes : [panes[0]];
+      const pw = split ? w / 2 : w;
+
+      for (let idx = 0; idx < shown.length; idx++) {
+        this._paintPane(s, t, shown[idx], idx * pw, 0, pw, vh, idx);
+      }
+
+      if (split) {
+        ctx.save();
+        ctx.strokeStyle = t.line;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(pw) + 0.5, 0);
+        ctx.lineTo(Math.round(pw) + 0.5, vh);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Timeline scrubber bar (inset cleanly so CRT barrel warp never clips edges)
+      const padX = t.inside ? 28 : 12;
+      const bx0 = padX, bx1 = Math.max(bx0 + 20, w - padX), by = h - 10;
+      ctx.save();
+      ctx.strokeStyle = t.lineSoft;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, vh + 0.5); ctx.lineTo(w, vh + 0.5);
+      ctx.stroke();
+
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = t.line;
+      ctx.beginPath(); ctx.moveTo(bx0, by); ctx.lineTo(bx1, by); ctx.stroke();
+
+      // Shot tick marks along the timeline for the primary weapon
+      const p0 = shown[0].burst.points || [];
+      ctx.strokeStyle = t.faint;
+      ctx.lineWidth = 1;
+      for (const pt of p0) {
+        const tx = bx0 + (bx1 - bx0) * Math.min(1, pt.t / this.cycle);
+        ctx.beginPath(); ctx.moveTo(tx, by - 4); ctx.lineTo(tx, by + 4); ctx.stroke();
+      }
+
+      const cxPlay = bx0 + (bx1 - bx0) * Math.min(1, this._clock / this.cycle);
+      ctx.strokeStyle = t.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(bx0, by); ctx.lineTo(cxPlay, by); ctx.stroke();
+      ctx.fillStyle = t.accent;
+      ctx.beginPath(); ctx.arc(cxPlay, by, 4.2, 0, 7); ctx.fill();
+
+      ctx.font = t.mono;
+      ctx.fillStyle = t.faint;
+      ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'left';
+      const speedLabel = (spec.speed || 1) < 0.99 ? ` · ${spec.speed}×` : '';
+      const chLabel = spec.channel === 'gun' ? 'visual (gun kick only)'
+        : spec.channel === 'view' ? 'real (view kick only)'
+        : 'combined · target=real · sight=visual';
+      ctx.fillText(chLabel + (spec.holdOnTarget ? ' · hold aim' : '') + speedLabel, bx0, by - 6);
+
+      ctx.textAlign = 'right';
+      const fireEnd = (shown[0].burst.fireDurationMs || shown[0].burst.durationMs || 0) / 1000;
+      const phase = this._clock <= fireEnd ? 'firing' : 'settling';
+      ctx.fillText(`${this._clock.toFixed(2)}s · ${phase}`, bx1, by - 6);
+      ctx.restore();
+    }
+
+    _paintPane(s, t, item, x0, y0, pw, ph, idx) {
+      const { ctx } = s;
+      const spec = this.spec;
+      const burst = item.burst;
+      const color = item.color || PALETTE[idx % PALETTE.length];
+      const channel = spec.channel || 'combined';
+      const sight = spec.sight || 'reddot';
+      const ads = spec.ads !== false;
+      const clock = this._clock;
+
+      const sample = sampleTrace(burst.trace, clock);
+      let vx = sample.vx, vy = sample.vy, vr = sample.vr;
+      const gx = sample.gx, gy = sample.gy;
+      if (spec.holdOnTarget) {
+        const comp = sampleHoldComp(item, clock);
+        vx -= comp.x;
+        vy -= comp.y;
+      }
+
+      const camX = channel === 'gun' ? 0 : vx;
+      const camY = channel === 'gun' ? 0 : vy;
+      const camRoll = channel === 'gun' ? 0 : vr;
+      const gunX = channel === 'view' ? 0 : gx;
+      const gunY = channel === 'view' ? 0 : gy;
+
+      // Focused angular scale: ~12 deg vertical span in ADS (~18 deg hipfire)
+      // so both 0.25 deg rifle jitters and 5 deg heavy kicks read unmistakably.
+      const spanDeg = ads ? 12.0 : 18.0;
+      const ppd = ph / spanDeg;
+      const cx = x0 + pw / 2;
+      const cy = y0 + ph * 0.54;
+
+      // Detect fresh shot flash (within 38 ms), kickback impulse, and exact age since last shot
+      let flash = 0;
+      let impulse = 0;
+      let shotAge = 9;
+      let shotsFired = 0;
+      const pts = burst.points || [];
+      for (const p of pts) {
+        if (p.t <= clock) {
+          shotsFired++;
+          const age = clock - p.t;
+          if (age < shotAge) shotAge = age;
+          if (age < 0.038) flash = Math.max(flash, 1 - age / 0.038);
+          if (age < 0.09) impulse = Math.max(impulse, Math.exp(-age / 0.022));
+        }
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, pw, ph);
+      ctx.clip();
+
+      // ── 1. WORLD LAYER (moves & rolls opposite to camera view kick) ──
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (camRoll) ctx.rotate(-camRoll * Math.PI / 180);
+      ctx.translate(-camX * ppd, camY * ppd);
+
+      // Subtle 1-degree world grid
+      ctx.strokeStyle = t.lineSoft;
+      ctx.lineWidth = 1;
+      const gSpan = Math.ceil(Math.max(pw, ph) / ppd) + 8;
+      ctx.beginPath();
+      for (let d = -gSpan; d <= gSpan; d++) {
+        const p = d * ppd;
+        ctx.moveTo(p, -gSpan * ppd); ctx.lineTo(p, gSpan * ppd);
+        ctx.moveTo(-gSpan * ppd, p); ctx.lineTo(gSpan * ppd, p);
+      }
+      ctx.stroke();
+
+      // Target range axes through bullseye
+      ctx.strokeStyle = t.line;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(-gSpan * ppd, 0); ctx.lineTo(gSpan * ppd, 0);
+      ctx.moveTo(0, -gSpan * ppd); ctx.lineTo(0, gSpan * ppd);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Human-scale soldier at `distance` metres (1.75 m tall).
+      // Uses the real extracted game soldier figure (Field Unit phosphor wire
+      // or Acid halftone) when available, with a crisp geometric silhouette fallback.
+      const distM = spec.distance || 15;
+      const degOf = (m) => 2 * Math.atan2(m / 2, distM) * 180 / Math.PI;
+      const soldierH = degOf(1.75) * ppd;
+      const fig = spec.figure ? spec.figure(soldierH, t) : null;
+      if (fig && fig.canvas) {
+        // Place upper chest / centre mass at (0, 0).
+        ctx.drawImage(fig.canvas, -fig.w / 2, -soldierH * 0.34, fig.w, soldierH);
+      } else {
+        const bodyW = degOf(0.46) * ppd;
+        const torsoH = degOf(0.72) * ppd;
+        const headR = degOf(0.22) * ppd * 0.5;
+        const neckY = -torsoH * 0.34;
+        const headY = neckY - headR * 1.35;
+
+        ctx.fillStyle = t.dim;
+        ctx.strokeStyle = t.dim;
+        ctx.globalAlpha = 0.11;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(-bodyW / 2, neckY, bodyW, torsoH * 1.45, Math.min(14, bodyW * 0.28))
+          : ctx.rect(-bodyW / 2, neckY, bodyW, torsoH * 1.45);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, headY, headR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(-bodyW / 2, neckY, bodyW, torsoH * 1.45, Math.min(14, bodyW * 0.28))
+          : ctx.rect(-bodyW / 2, neckY, bodyW, torsoH * 1.45);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, headY, headR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Chest aim rings (1° and 0.5° reference circles)
+      ctx.strokeStyle = t.dim;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath(); ctx.arc(0, 0, 0.5 * ppd, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 0.16;
+      ctx.beginPath(); ctx.arc(0, 0, 1.0 * ppd, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Bullet impacts pinned in world space
+      for (const p of pts) {
+        if (p.t > clock) break;
+        let hx, hy;
+        if (channel === 'gun') {
+          hx = p.gunPeakYaw !== undefined ? p.gunPeakYaw : (p.gunYaw || 0);
+          hy = p.gunPeakPitch !== undefined ? p.gunPeakPitch : (p.gunPitch || 0);
+        } else if (channel === 'combined') {
+          hx = (p.combYaw !== undefined ? p.combYaw : p.aimYaw) + (p.spreadYaw || 0);
+          hy = (p.combPitch !== undefined ? p.combPitch : p.aimPitch) + (p.spreadPitch || 0);
+        } else {
+          hx = (p.aimYaw || 0) + (p.spreadYaw || 0);
+          hy = (p.aimPitch || 0) + (p.spreadPitch || 0);
+        }
+        if (spec.holdOnTarget && channel !== 'gun') {
+          const c = sampleHoldComp(item, p.t);
+          hx -= c.x;
+          hy -= c.y;
+        }
+        const age = clock - p.t;
+        const fresh = age < 0.08;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = fresh ? 1 : 0.72;
+        if (fresh) glow(s, t, color);
+        ctx.beginPath();
+        ctx.arc(hx * ppd, -hy * ppd, fresh ? 4.2 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (fresh) glow(s, t, null);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore(); // end world transform
+
+      // ── 2. SCREEN-CENTER TRUE AIM MARK + VISUAL-RECOIL SEPARATION ──
+      // True camera aim sits at (cx, cy); the kicked sight sits at (sx, sy).
+      // Drawing both a crisp center cross and a tether + short trail makes the
+      // visual (gun-kick) separation from real (view-kick) aim unmistakable.
+      const sx = cx + gunX * ppd;
+      const sy = cy - gunY * ppd;
+      const rearX = cx + gunX * ppd * 0.42;
+      const rearY = cy - gunY * ppd * 0.42;
+      const sightTilt = gunX * 0.55 * Math.PI / 180;
+
+      ctx.save();
+      ctx.strokeStyle = t.dim;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 11, cy); ctx.lineTo(cx - 4, cy);
+      ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 11, cy);
+      ctx.moveTo(cx, cy - 11); ctx.lineTo(cx, cy - 4);
+      ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 11);
+      ctx.stroke();
+      // Subtle gun-kick trail over the last 0.28s so fast mid-cycle bounces read clearly
+      if (channel !== 'view' && burst.trace && burst.trace.length > 1) {
+        const tStart = Math.max(0, clock - 0.28);
+        ctx.beginPath();
+        let started = false;
+        for (const row of burst.trace) {
+          if (row[0] < tStart) continue;
+          if (row[0] > clock) break;
+          const tx = cx + row[4] * ppd;
+          const ty = cy - row[5] * ppd;
+          if (!started) { ctx.moveTo(tx, ty); started = true; }
+          else ctx.lineTo(tx, ty);
+        }
+        if (started) {
+          ctx.lineTo(sx, sy);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.32;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+      }
+      // Tether line showing exact instantaneous gap between real aim and visual sight
+      if (channel !== 'view' && Math.hypot(sx - cx, sy - cy) > 2.5) {
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy); ctx.lineTo(sx, sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      // ── 3. WEAPON SIGHT LAYER (driven by gun kick) ──
+
+      // Muzzle flash bloom around the barrel/sight when a round leaves
+      if (flash > 0.01) {
+        ctx.save();
+        const rad = (18 + 26 * flash) * (ads ? 1 : 0.85);
+        const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rad);
+        grad.addColorStop(0, color);
+        grad.addColorStop(1, 'transparent');
+        ctx.globalAlpha = flash * 0.28;
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      const g3d = (item.model3d && item.model3d.mesh && global.GunSight3D)
+        ? global.GunSight3D.shared() : null;
+
+      if (g3d) {
+        // Real 3D extracted weapon model looking down the sights (with attachments).
+        const gs = spec.gameSettings || {};
+        const scale = Number(gs.cg_fovScale) || 1.0;
+        const baseHip = Number(gs.cg_fov) || 65;
+        const hipFov43 = baseHip * scale;
+        const adsFov43 = Math.min(baseHip, Number(item.adsZoomFov) || 50) * scale;
+        // Approximate 0x439ea0 / 0x43a770 / 0x43a830 view-kick sway lag & off-center shift
+        let swayX = 0, swayY = 0, swayOffX = 0, swayOffY = 0;
+        if (channel !== 'gun' && burst && burst.trace && burst.trace.length > 2) {
+          const prev = sampleTrace(burst.trace, Math.max(0, clock - 0.025));
+          const dVx = (sample.vx - prev.vx) * (0.0167 / 0.025);
+          const dVy = (sample.vy - prev.vy) * (0.0167 / 0.025);
+          const clampS = (v) => Math.max(-1.25, Math.min(1.25, v));
+          const cY = clampS(dVy), cX = clampS(dVx);
+          swayY = -0.14 * cY;
+          swayX = -0.14 * cX;
+          swayOffY = -0.26 * cY;
+          swayOffX = -0.16 * cX;
+        }
+        const fireAnim = ads
+          ? (item.model3d.adsFireAnim || item.model3d.hipFireAnim || null)
+          : (item.model3d.hipFireAnim || item.model3d.adsFireAnim || null);
+        const barrelKickDeg = Math.max(1.4, Math.min(4.2, 1.5 + 1.8 * Math.min(1.5, Math.abs(sample.vy) * 0.45 + Math.abs(sample.gy) * 1.4)));
+        const cv3d = g3d.render(item.model3d, {
+          w: pw, h: ph, dpr: s.dpr, ads,
+          hipFov43, adsFov43,
+          gunUp: gunY, gunRight: gunX,
+          swayX, swayY, swayOffX, swayOffY,
+          fireAnim, shotAge,
+          barrelKickDeg,
+          impulse,
+          color, bg: t.plot, hot: t.hot, centerFrac: 0.54,
+        });
+        if (cv3d) ctx.drawImage(cv3d, x0, y0, pw, ph);
+        // If an optic is mounted (or in hipfire), overlay the glowing reticle dot / crosshair.
+        if (!ads) {
+          const curPt = pts[Math.max(0, shotsFired - 1)];
+          const coneDeg = curPt ? (curPt.cone || 1.5) : 1.5;
+          const gap = Math.max(8, coneDeg * ppd);
+          const len = 14;
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.8;
+          glow(s, t, color);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - gap); ctx.lineTo(cx, cy - gap - len);
+          ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + len);
+          ctx.moveTo(cx - gap, cy); ctx.lineTo(cx - gap - len, cy);
+          ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + gap + len, cy);
+          ctx.stroke();
+          glow(s, t, null);
+          ctx.restore();
+        } else if (item.model3d.hasOptic) {
+          const ret = g3d.lastReticle;
+          const rx = ret ? (x0 + ret.x) : sx;
+          const ry = ret ? (y0 + ret.y) : sy;
+          ctx.save();
+          if (ret) {
+            ctx.beginPath();
+            ctx.arc(x0 + ret.lensX, y0 + ret.lensY, ret.lensR, 0, Math.PI * 2);
+            ctx.clip();
+          }
+          ctx.fillStyle = color;
+          glow(s, t, color);
+          ctx.globalAlpha = 0.25;
+          ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.beginPath(); ctx.arc(rx, ry, 2.6, 0, Math.PI * 2); ctx.fill();
+          if (t.hot) {
+            ctx.fillStyle = towardWhite(color, t.hot);
+            ctx.beginPath(); ctx.arc(rx, ry, 1.3, 0, Math.PI * 2); ctx.fill();
+          }
+          glow(s, t, null);
+          ctx.restore();
+        }
+      } else if (!ads) {
+        // Fallback hipfire crosshair when no 3D model is available
+        const curPt = pts[Math.max(0, shotsFired - 1)];
+        const coneDeg = curPt ? (curPt.cone || 1.5) : 1.5;
+        const gap = Math.max(8, coneDeg * ppd);
+        const len = 14;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        glow(s, t, color);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - gap); ctx.lineTo(sx, sy - gap - len);
+        ctx.moveTo(sx, sy + gap); ctx.lineTo(sx, sy + gap + len);
+        ctx.moveTo(sx - gap, sy); ctx.lineTo(sx - gap - len, sy);
+        ctx.moveTo(sx + gap, sy); ctx.lineTo(sx + gap + len, sy);
+        ctx.stroke();
+        hotCore(s, t, color, 2);
+        glow(s, t, null);
+        ctx.restore();
+      } else {
+        // Minimal fallback sight dot while 3D model loads or on model-less weapons
+        ctx.save();
+        ctx.fillStyle = color;
+        glow(s, t, color);
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(sx, sy, 3.0, 0, Math.PI * 2); ctx.fill();
+        glow(s, t, null);
+        ctx.restore();
+      }
+
+      // ── 4. HUD OVERLAY: weapon label + live Real (view) vs Visual (gun) readout ──
+      const fmtSigned = (v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '°';
+      const subText = `${shotsFired}/${pts.length} · ${fmtNum(burst.rpm, 0)} rpm · ${distM}m`;
+      const realText = `real ${fmtSigned(vy)}↑ ${fmtSigned(vx)}→`;
+      const visText = `vis  ${fmtSigned(gy)}↑ ${fmtSigned(gx)}→`;
+      ctx.save();
+      ctx.font = t.mono;
+      const padX = t.inside ? 28 : 10;
+      const padY = t.inside ? 12 : 8;
+      // Measure both columns so left subline and right readout never overlap at any width.
+      const leftW = Math.max(ctx.measureText(item.label).width, ctx.measureText(subText).width) + 16;
+      const rightW = Math.max(ctx.measureText(realText).width, ctx.measureText(visText).width);
+      const narrow = (padX * 2 + leftW + rightW + 14) > pw;
+      const lx = x0 + (t.inside ? 28 : (narrow ? 8 : 10));
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = color;
+      ctx.fillRect(lx, y0 + padY + 3, 8, 8);
+      ctx.fillStyle = t.text;
+      ctx.fillText(item.label + (narrow ? ` · ${shotsFired}/${pts.length}` : ''), lx + 13, y0 + padY);
+      if (narrow) {
+        ctx.fillStyle = channel === 'gun' ? t.faint : t.dim;
+        ctx.fillText(`R ${fmtSigned(vy)}↑ ${fmtSigned(vx)}→`, lx, y0 + padY + 15);
+        ctx.fillStyle = channel === 'view' ? t.faint : color;
+        ctx.fillText(`V ${fmtSigned(gy)}↑ ${fmtSigned(gx)}→`, lx, y0 + padY + 28);
+      } else {
+        ctx.fillStyle = t.faint;
+        ctx.fillText(subText, lx + 13, y0 + padY + 14);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = channel === 'gun' ? t.faint : t.dim;
+        ctx.fillText(realText, x0 + pw - padX, y0 + padY);
+        ctx.fillStyle = channel === 'view' ? t.faint : color;
+        ctx.fillText(visText, x0 + pw - padX, y0 + padY + 14);
+      }
+      ctx.restore();
+
+      ctx.restore(); // end pane clip
+    }
+  }
+
   /* ── instances ───────────────────────────────────── */
 
   /** One chart object per canvas, reused across redraws.
@@ -1494,9 +2198,10 @@
   const line = (canvas, opt) => instance(LineChart, canvas, opt);
   const scatter = (canvas, opt) => instance(ScatterChart, canvas, opt);
   const bloom = (canvas) => instance(BloomChart, canvas);
+  const sight = (canvas) => instance(SightSimChart, canvas);
 
   global.Charts = {
-    LineChart, ScatterChart, BloomChart, drawCrosshair, legend,
-    line, scatter, bloom, at, PALETTE, fmtNum, ticks, reticleFit,
+    LineChart, ScatterChart, BloomChart, SightSimChart, drawCrosshair, legend,
+    line, scatter, bloom, sight, at, PALETTE, fmtNum, ticks, reticleFit, sampleTrace,
   };
 })(window);

@@ -2192,6 +2192,21 @@ class IW5Adapter(GameAdapter):
                     if self._file_sha256(target) != expected_hash:
                         raise OatError(f"Installed file hash mismatch for {target}.")
                     result.written.append(str(target))
+                    if has_pluto_patch and target == pluto_dest and built_pluto is not None:
+                        # Keep a permanent hash-verified copy beside the stock backup so
+                        # Launch MW3 (LAN) and Bot-Play can restore it in milliseconds if
+                        # Plutonium's online launcher resets plutonium_common_mp.ff.
+                        saved_patched = backup_dir / "patched-plutonium_common_mp.ff"
+                        shutil.copy2(built_pluto, saved_patched)
+                        if self._file_sha256(saved_patched) == expected_hash:
+                            bk_path = result.backups.get(str(target), "")
+                            bk_sha = self._file_sha256(Path(bk_path)) if bk_path and Path(bk_path).is_file() else ""
+                            result.patched_files[str(target)] = {
+                                "source": str(saved_patched),
+                                "sha256": expected_hash,
+                                "backup": bk_path,
+                                "backupSha256": bk_sha,
+                            }
                     mark(target, "wrote", f"{_human_size(target.stat().st_size)} · "
                                           "installed hash ok")
             except Exception:

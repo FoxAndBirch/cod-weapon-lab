@@ -49,7 +49,7 @@ DEFAULT_HEALTH = 100.0
 #: does not arrive. Black Ops reads the ``bulletrange`` dvar (default 8192);
 #: Modern Warfare 3 has no such dvar but hard-codes the same 8192.0
 #: (``Bullet_Fire`` @ ``0x4f6c56`` in ``iw5mp.exe``, loading ``0x7f3344``).
-DEFAULT_BULLET_RANGE = {"t5": 8192.0, "iw5": 8192.0}
+DEFAULT_BULLET_RANGE = {"t4": 8192.0, "t5": 8192.0, "iw5": 8192.0}
 
 #: Games that hand every pellet gun one pellet which is not drawn at random.
 #: ``iw5mp.exe``'s ``Bullet_Fire`` (``0x4f6b80``) draws ``shotCount - 1``

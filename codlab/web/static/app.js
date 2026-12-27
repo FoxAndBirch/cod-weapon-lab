@@ -92,6 +92,7 @@
     // that have since moved.
     dataStamp: 0,
     search: '',
+    fieldSearch: '',
     // Which stat drawers you have shut, by group name. Re-rendering the editor
     // must not fling them all back open -- an edit rebuilds these rows, and
     // losing your layout every time you change a number is maddening. Rarely
@@ -107,6 +108,9 @@
     // Per category, the value most stock weapons like it hold on each field
     // ({field: {value, n, of}}). Null when the server could not say.
     habits: {},
+    // Stock ADS/hip/idle fire animations across the open game's weapons, for
+    // the adsFireAnim swapper & reinstate button.
+    fireAnims: null,
     attachOnlyInVariants: false,
     showMirrors: false,
     // What the Changes tab measures against. 'session' is the edits made since
@@ -118,6 +122,9 @@
     // Both counts, refreshed after every committed edit.
     changeCounts: { session: 0, stock: 0, baseVersion: null },
     installAcknowledged: false,
+    installGameRunning: false,
+    installIncludeBots: (() => { try { return localStorage.getItem('codlab.installBots') === '1'; } catch (_) { return false; } })(),
+    gameSettings: null,
     // Set when the running server predates the two baselines: it would ignore
     // the scope on a discard, so the unsaved view is shut rather than trusted.
     noScopes: false,
@@ -129,9 +136,12 @@
       // ask it to -- otherwise every unrelated redraw would deal a new pattern.
       // lockBurst pins the pattern to one seed; off, every loop is a new
       // trigger pull, which is what firing the gun twice actually looks like.
-      recoil: { shots: 30, mode: 'ads', samples: 300, animateBurst: true,
+      recoil: { shots: 30, useMagSize: true, mode: 'ads', channel: 'combined', samples: 300, animateBurst: true,
                 lockBurst: false, burstSeed: Math.floor(Math.random() * 1e9) },
-      spread: { stance: 'stand', moving: false, duration: 2.0, fov: 65, screenHeight: 1080,
+      // Client-only display options for the live first-person sight simulator
+      // so toggling reticle/speed/hold-aim repaints instantly with no refetch.
+      sight: { channel: 'combined', reticle: 'irons3d', hold: false, speed: 1, distance: 15 },
+      spread: { stance: 'stand', moving: false, duration: 2.0, useMagSize: true, fov: 65, screenHeight: 1080,
                 distance: 10, allStances: false, animate: true },
       damage: { maxRange: 60, units: 'm', health: 100, region: 'torso', allPellets: false },
       // Applies to every chart: how the weapon is being used, not what it is.
@@ -725,6 +735,7 @@
     S.stockVals = {};
     S.bands = {};
     S.habits = {};
+    S.fireAnims = null;
     await post('/session/open', { modId });
     S.selected = null;
     S.attachments = [];
@@ -843,7 +854,7 @@
     const bots = $('#viewSwitch [data-view="bots"]');
     bots.disabled = !botsAvailable();
     bots.title = bots.disabled
-      ? 'Bot Warfare is an MW3 mod. Pick Modern Warfare 3 as the game.' : '';
+      ? 'Bot calibration is available for MW3 and World at War.' : '';
     if (bots.disabled && S.view === 'bots') selectView('weapons');
     const vs = $('#versionSelect');
     vs.innerHTML = '';
@@ -1023,7 +1034,7 @@
     S.weaponPresets = r.presets || [];
     S.attachments = S.attachments.filter((a) => S.weapon.attachments.includes(a));
     await Promise.all([ensureBands(S.weapon.category), ensureHabits(S.weapon.category),
-                       ensureStock(S.weapon.name)]);
+                       ensureStock(S.weapon.name), ensureFireAnims()]);
     if (seq !== selectSeq) return;
     await refreshComposed();
   }
@@ -1152,7 +1163,66 @@
      says so and polls. Built only in those two looks and removed when they
      are left, as the front panel is. */
 
-  const mv = { kind: '', root: null, gl: null, plan: null, planFor: '', seq: 0, timer: 0, meshes: new Map(), hero: null };
+  const mv = { kind: '', root: null, gl: null, plan: null, planFor: '', seq: 0, timer: 0, meshes: new Map(), hero: null, firing: false, fireSeq: 0, fireBtn: null };
+
+  function syncModelFireButtons() {
+    if (!mv.fireBtn) return;
+    const on = !!mv.firing;
+    mv.fireBtn.classList.toggle('is-on', on);
+    mv.fireBtn.setAttribute('aria-pressed', String(on));
+    mv.fireBtn.textContent = mv.kind === 'hero'
+      ? (on ? 'STOP FIRE //' : 'TEST FIRE //')
+      : (on ? 'Stop fire' : 'Test fire');
+  }
+
+  /** Fetch a fresh single burst for the open weapon and drive the 3D WebGL
+   *  model with its exact 5 ms view-kick + gun-kick trace. */
+  async function syncModelFire(resume) {
+    if (!mv.firing || !mv.gl || !S.weapon || !S.composed) {
+      if (mv.gl && mv.gl.stopFire) mv.gl.stopFire();
+      return;
+    }
+    const seq = ++mv.fireSeq;
+    const o = S.chartOpts.recoil;
+    const target = {
+      weapon: S.weapon.name,
+      attachments: S.attachments.slice(),
+      proficiencies: (S.profs || []).slice(),
+      label: S.composed.name || S.weapon.name,
+      dualWield: !!(S.chartOpts.shared && S.chartOpts.shared.dualWield),
+      oneHandOnly: !!(S.chartOpts.shared && S.chartOpts.shared.oneHandOnly),
+    };
+    try {
+      const r = await post('/analysis/burst', {
+        targets: [target],
+        shots: Math.min(30, Math.max(5, o.shots || 15)),
+        useMagSize: o.useMagSize !== false,
+        mode: o.mode || 'ads',
+        channel: S.chartOpts.sight.channel || 'combined',
+        burstSeed: o.lockBurst ? o.burstSeed : Math.floor(Math.random() * 1e9),
+      });
+      if (seq !== mv.fireSeq || !mv.firing || !mv.gl) return;
+      const b = r.series && r.series[0] && r.series[0].burst;
+      if (!b || !b.trace || !b.trace.length) return;
+      mv.gl.setFire({
+        trace: b.trace,
+        shots: (b.points || []).map((p) => p.t),
+        cycle: ((b.traceDurationMs || (b.durationMs + 500)) / 1000) + 0.35,
+        channel: S.chartOpts.sight.channel || 'combined',
+        loop: true,
+        resume: !!resume,
+      });
+    } catch (e) {
+      console.warn('model fire:', e);
+    }
+  }
+
+  const toggleModelFire = guard(async () => {
+    mv.firing = !mv.firing;
+    syncModelFireButtons();
+    if (mv.firing) await syncModelFire(false);
+    else if (mv.gl && mv.gl.stopFire) mv.gl.stopFire();
+  });
 
   function modelMesh(model) {
     if (!mv.meshes.has(model)) {
@@ -1181,10 +1251,16 @@
     const fig = el('figure', 'chart-card fu-modelscope');
     fig.id = 'fuModelScope';
     const cap = el('figcaption', null, 'Model');
-    cap.append(el('span', 'cap-note fu-modelscope-note'), el('span', 'fu-modelscope-hint', 'drag to turn'));
+    const fireBtn = el('button', 'btn btn-ghost btn-sm fu-modelscope-fire', 'Test fire');
+    fireBtn.type = 'button';
+    fireBtn.title = 'Fire a live simulated burst on the 3D weapon model (uses current stats & attachments)';
+    fireBtn.onclick = toggleModelFire;
+    mv.fireBtn = fireBtn;
+    cap.append(el('span', 'cap-note fu-modelscope-note'), fireBtn, el('span', 'fu-modelscope-hint', 'drag to turn'));
     const canvas = el('canvas');
     canvas.setAttribute('role', 'img');
     fig.append(cap, canvas, modelMessage());
+    syncModelFireButtons();
     // Its place is the front panel's knob row, and frontPanel moves it into
     // every panel it builds. Built before there is one (a gun opened on
     // another tab), it waits unattached for the first.
@@ -1357,8 +1433,14 @@
       block.append(el('dt', null, k), dd);
       cells[k] = dd;
     }
+    const fireBtn = el('button', 'ac-hero-fire', 'TEST FIRE //');
+    fireBtn.type = 'button';
+    fireBtn.title = 'Fire a live simulated burst on the 3D weapon model (uses current stats & attachments)';
+    fireBtn.onclick = toggleModelFire;
+    mv.fireBtn = fireBtn;
+    syncModelFireButtons();
     root.append(file, name, skel, under, back, stage, front, svg, dimText, red, bracket, plate,
-                ...callouts.values(), block, prof, modelMessage());
+                fireBtn, ...callouts.values(), block, prof, modelMessage());
     $('#attachbar').before(root);
     root.classList.toggle('is-side', root.clientWidth >= HERO_SIDE_MIN);
     markContent();
@@ -2338,7 +2420,7 @@
     if (mv.hero && mv.hero.ro) mv.hero.ro.disconnect();
     if (mv.gl) mv.gl.destroy();
     if (mv.root) mv.root.remove();
-    Object.assign(mv, { kind: '', root: null, gl: null, plan: null, planFor: '', hero: null });
+    Object.assign(mv, { kind: '', root: null, gl: null, plan: null, planFor: '', hero: null, firing: false, fireBtn: null });
     markContent();
   }
 
@@ -2365,6 +2447,7 @@
       if (!kind) return;
       const built = kind === 'scope' ? buildScope() : buildHero();
       Object.assign(mv, { kind, root: built.root });
+      syncModelFireButtons();
       try {
         mv.gl = window.ModelScope ? new window.ModelScope(built.canvas, built.opts) : null;
       } catch (e) {
@@ -2380,7 +2463,8 @@
     if (!mv.gl) return;
     const seq = ++mv.seq;
     const name = S.weapon.name;
-    if (mv.planFor !== name) {
+    const planKey = `${S.game}:${name}`;
+    if (mv.planFor !== planKey) {
       clearTimeout(mv.timer);
       // A gun already on the scope goes out through the waves now, and they
       // carry its sparks while the next one loads (modelscope.js, beginSwitch).
@@ -2401,7 +2485,7 @@
         return;
       }
       mv.plan = plan;
-      mv.planFor = name;
+      mv.planFor = planKey;
       // Before the model, so a gun opened with akimbo on arrives as a pair.
       mv.gl.setTwin(S.attachments.includes('akimbo'));
       mv.gl.setModel(plan.state === 'ready' ? plan : null);
@@ -2445,6 +2529,7 @@
     // The scope lights the layer an edit lands in; the rest is ghost trace.
     const t = kind === 'scope' ? currentTarget() : null;
     mv.gl.setFocus(t && t.kind === 'attachment' ? t.token : null);
+    if (mv.firing) syncModelFire(true);
   }
 
   /* ── Acid: the instrument rail ─────────────────────────────────
@@ -2468,7 +2553,8 @@
                       missing: 'None', unstamped: 'Unstamped', unknown: 'Unknown' };
   // The readouts under the concept's four, in the order they are reached for.
   const RAIL_MORE = [
-    ['Stk', 'Shots to kill', 'per range'], ['RecoilCone', 'Shot pattern', 'aimed'],
+    ['Stk', 'Shots to kill', 'per range'], ['RecoilSight', 'Sight preview', 'live'],
+    ['RecoilCone', 'Shot pattern', 'aimed'],
     ['RecoilBurst', 'One burst', 'live'], ['RecoilClimb', 'Vertical climb', 'per shot'],
     ['RecoilDrift', 'Horizontal drift', 'envelope'], ['Crosshair', 'Hipfire crosshair', 'rest · cap'],
     ['SpreadTime', 'Spread while firing', 'degrees'],
@@ -2517,7 +2603,8 @@
     more.append(el('span', 'ac-rail-more-head', 'More readouts //'));
     for (const [name, title, note] of RAIL_MORE) {
       const c = card('ac-more', title, 'acr' + name, note);
-      if (name === 'RecoilBurst') c.querySelector('figcaption').append(animActions('burst'));
+      if (name === 'RecoilSight') c.querySelector('figcaption').append(sightActions());
+      else if (name === 'RecoilBurst') c.querySelector('figcaption').append(animActions('burst'));
       more.append(c);
     }
     root.append(bot, ttk, dmg, bloom.root, more);
@@ -2736,6 +2823,7 @@
           S.figure = new window.AcidFx.Figure(r.figure);
           scheduleStatsCharts(0);
           if (S.tab === 'graphs') refreshCharts().catch(() => { /* next edit redraws */ });
+          else if (S.tab === 'range' && S.range) S.range.setModel(undefined, sightFigure());
           return;
         }
         if (r.state !== 'extracting') return;
@@ -2871,9 +2959,11 @@
   function packRows(grid) {
     const rows = Array.from(grid.children).filter((n) => n.classList.contains('stat-row'));
     if (!rows.length) return;
+    const fullRows = rows.filter((r) => r.classList.contains('is-fire-anim'));
+    const rest = rows.filter((r) => !r.classList.contains('is-fire-anim'));
     const isWide = (r) => r.classList.contains('has-compare') || !!r.querySelector('.fader')
       || !!r.querySelector(':scope > input.stat-input[type=text]');
-    const wide = rows.filter(isWide), small = rows.filter((r) => !isWide(r));
+    const wide = rest.filter(isWide), small = rest.filter((r) => !isWide(r));
     const rem = small.length % 4, full = small.length - rem;
     let mixed = [];
     if (rem === 1) mixed = wide.length ? [[small[full], 2], [wide.pop(), 2]] : [[small[full], 4]];
@@ -2887,6 +2977,7 @@
     }
     out.push(...mixed);
     for (let i = 0; i < full; i++) out.push([small[i], 1]);
+    for (const r of fullRows) out.push([r, 4]);
     for (const [r, span] of out) { r.dataset.span = String(span); grid.append(r); }
   }
 
@@ -3039,6 +3130,7 @@
       S.weapon && S.habits[S.weapon.category] !== undefined ? 'habits' : 'no-habits',
       // Flipping it shows or hides the akimbo rows (isIdleAkimbo).
       S.composed ? 'dual:' + S.composed.stats.noDualWield : '',
+      'q:' + (S.fieldSearch || '').trim().toLowerCase(),
     ].join('#');
   }
 
@@ -3136,10 +3228,20 @@
       if (shared) host.append(sharedPanel(shared));
     }
 
-    if (isFieldUnit()) host.append(frontPanel(target));
+    const q = (S.fieldSearch || '').trim().toLowerCase();
+    const qTokens = q ? q.split(/\s+/).filter(Boolean) : null;
+    const matchesField = (f, groupKey) => {
+      if (!qTokens) return true;
+      const hay = `${f.name} ${f.label || ''} ${f.help || ''} ${groupKey} ${prettyGroup(groupKey)}`.toLowerCase();
+      return qTokens.every((tk) => hay.includes(tk));
+    };
+
+    if (isFieldUnit() && !qTokens) host.append(frontPanel(target));
 
     const byGroup = new Map();
-    const show = S.schema.fields.filter((f) => f.gameplay);
+    const show = qTokens
+      ? S.schema.fields
+      : S.schema.fields.filter((f) => f.gameplay || isChanged(f.name));
     for (const f of show) {
       if (!(f.name in S.composed.stats)) continue;
       if (!byGroup.has(f.group)) byGroup.set(f.group, []);
@@ -3153,20 +3255,26 @@
     });
 
     const editing = target;
+    let totalMatches = 0;
     for (const key of keys) {
       const all = orderFields(byGroup.get(key));
-      const fields = visibleFields(all);
-      const hidden = all.length - fields.length;
+      const fields = qTokens ? all.filter((f) => matchesField(f, key)) : visibleFields(all);
+      const hidden = qTokens ? 0 : (all.length - fields.length);
       S._stats.common += hidden;
       const charts = GROUP_CHARTS[key];
-      // A drawer with nothing left to show goes too, unless it carries charts:
-      // those still say something about the gun when every row is its class's.
-      if (!fields.length && !charts) continue;
+      if (qTokens) {
+        if (!fields.length) continue;
+        totalMatches += fields.length;
+      } else {
+        // A drawer with nothing left to show goes too, unless it carries charts:
+        // those still say something about the gun when every row is its class's.
+        if (!fields.length && !charts) continue;
+      }
       const d = el('details', 'stat-group');
       d.dataset.drawer = key;
-      d.open = !S.shutGroups.has(key);
+      d.open = qTokens ? true : !S.shutGroups.has(key);
       d.addEventListener('toggle', () => {
-        d.open ? S.shutGroups.delete(key) : S.shutGroups.add(key);
+        if (!qTokens) d.open ? S.shutGroups.delete(key) : S.shutGroups.add(key);
         // Drawn on open, because a canvas with no width cannot be sized;
         // and stopped on close, or a hidden canvas keeps burning frames.
         if (d.open) scheduleStatsCharts(0);
@@ -3178,9 +3286,9 @@
       sum.append(countEl);
       const rows = el('div', 'stat-rows');
       const subs = splitSubgroups(key, fields);
-      if (subs) for (const sub of subs) rows.append(subDrawer(key, sub, editing));
+      if (subs) for (const sub of subs) rows.append(subDrawer(key, sub, editing, !!qTokens));
       else for (const f of fields) rows.append(statRow(f, editing));
-      if (fields.some((f) => STANCE_LEADS[f.name])) rows.prepend(stanceSwitch());
+      if (!qTokens && fields.some((f) => STANCE_LEADS[f.name])) rows.prepend(stanceSwitch());
       if (!fields.length) {
         rows.append(...statHints([`Every field here is one this weapon shares with nearly `
           + `every stock weapon like it, or an akimbo field on a gun that cannot be `
@@ -3190,13 +3298,28 @@
       // The charts for this group sit inside the same <details>, so collapsing
       // the drawer takes them with it and the layout stays honest.
       const body = el('div', 'stat-body' + (charts ? ' has-charts' : ''));
-      if (GROUP_HELP[key]) rows.prepend(...statHints(GROUP_HELP[key]));
+      if (!qTokens && GROUP_HELP[key]) rows.prepend(...statHints(GROUP_HELP[key]));
       body.append(rows);
       if (charts) body.append(statChartColumn(charts, key));
       d.append(sum, body);
       host.append(d);
       S._stats.groups.push({ countEl, fields, details: d, charts });
       S._stats.counts.push({ countEl, fields, hidden });
+    }
+    S._stats.matches = totalMatches;
+    if (qTokens && totalMatches === 0) {
+      const empty = el('div', 'notice notice-info field-search-empty');
+      empty.append(document.createTextNode(`No fields match “${S.fieldSearch.trim()}”. `));
+      const clr = el('button', 'btn btn-ghost btn-sm', 'Clear search');
+      clr.type = 'button';
+      clr.onclick = () => {
+        S.fieldSearch = '';
+        const inp = $('#fieldSearch');
+        if (inp) { inp.value = ''; inp.focus(); }
+        renderStats();
+      };
+      empty.append(clr);
+      host.append(empty);
     }
     paintFieldsToggle();
     arrangeSheet(host);
@@ -3272,6 +3395,7 @@
    *  has no stock self, and is judged on the value alone. */
   const COMMON_SHARE = 0.85, COMMON_POOL = 5;
   function isCommon(spec) {
+    if (spec.name === 'adsFireAnim') return false;
     const habits = S.habits[S.weapon.category];
     const h = habits && habits[spec.name];
     if (!h || h.of < COMMON_POOL || h.n < COMMON_SHARE * h.of) return false;
@@ -3308,14 +3432,25 @@
       && JSON.stringify(a) === JSON.stringify(b);
   }
 
-  /** The All fields switch beside the tabs: there on the Stats tab while a
-   *  weapon is open, saying how many rows it would bring back. */
+  /** The All fields switch and field search box beside the tabs: shown on the
+   *  Stats tab while a weapon is open. */
   function paintFieldsToggle() {
+    const show = S.tab === 'stats' && !!S.weapon && !!S.composed;
     const box = $('#allFieldsToggle');
-    box.hidden = S.tab !== 'stats' || !S.weapon || !S.composed;
+    box.hidden = !show;
     $('#allFields').checked = S.allFields;
     const n = S._stats ? S._stats.common : 0;
     $('#allFieldsNote').textContent = S.allFields || !n ? '' : `${n} hidden`;
+    const sw = $('#fieldSearchWrap');
+    if (sw) {
+      sw.hidden = !show;
+      const q = (S.fieldSearch || '').trim();
+      const note = $('#fieldSearchNote');
+      if (note) {
+        const m = S._stats ? (S._stats.matches || 0) : 0;
+        note.textContent = q ? `${m} match${m === 1 ? '' : 'es'}` : '';
+      }
+    }
   }
 
   /** Show every row or only the ones worth reading, and say so everywhere. */
@@ -3331,13 +3466,13 @@
    * block you closed stays closed through the rebuild that committing a value
    * causes -- the same reason `shutGroups` exists at all.
    */
-  function subDrawer(groupKey, sub, editing) {
+  function subDrawer(groupKey, sub, editing, forceOpen) {
     const id = groupKey + '/' + sub.key;
     const d = el('details', 'stat-sub');
     d.dataset.drawer = id;
-    d.open = !S.shutGroups.has(id);
+    d.open = forceOpen ? true : !S.shutGroups.has(id);
     d.addEventListener('toggle', () => {
-      d.open ? S.shutGroups.delete(id) : S.shutGroups.add(id);
+      if (!forceOpen) d.open ? S.shutGroups.delete(id) : S.shutGroups.add(id);
     });
     const sum = el('summary');
     sum.append(el('span', 'stat-sub-name', sub.label));
@@ -3453,7 +3588,10 @@
         if (spec.type === 'bool') ref.input.checked = !!value;
         else ref.input.value = rowText(spec, value);
       }
-      if (ref.help && (viewOf(spec) || ref.stance)) ref.help.textContent = rowSub(spec, value, ref.stance);
+      if (ref.help && (viewOf(spec) || ref.stance || ref.fireAnim)) {
+        ref.help.textContent = rowSub(spec, value, ref.stance);
+      }
+      if (ref.fireAnim) syncFireAnimControl(ref.fireAnim, value);
       if (ref.slider && ref.slider !== active) {
         // A value committed outside the class range widens it, and one brought
         // back inside lets it close again. Never mid-drag: that is `active`.
@@ -3605,8 +3743,142 @@
       : spec.name !== (spec.label || spec.name) ? spec.name : '';
     // A quick-access standing spread row drives every stance (stanceWrites),
     // so it says where the other two are first, before the line clips.
-    const where = stance ? stanceNow(spec.name, value) : '';
+    const where = stance ? stanceNow(spec.name, value)
+      : spec.name === 'adsFireAnim' ? fireAnimStatus(value) : '';
     return [where, name, spec.help].filter(Boolean).join(' · ');
+  }
+
+  const FIRE_ANIM_CAT_LABELS = {
+    assault: 'Assault Rifles', smg: 'SMGs', lmg: 'LMGs', sniper: 'Sniper Rifles',
+    shotgun: 'Shotguns', pistol: 'Pistols', rifle: 'Rifles', mg: 'Machine Guns',
+    spread: 'Shotguns', launcher: 'Launchers', projectile: 'Launchers',
+  };
+
+  function fireAnimContext() {
+    const catalog = S.fireAnims || [];
+    const wname = S.weapon ? S.weapon.name : '';
+    const stock = (wname && S.stockVals[wname]) || null;
+    const entry = catalog.find((x) => x.name === wname) || null;
+    const stockAds = String((stock && stock.adsFireAnim) || (entry && entry.adsFireAnim) || '').trim();
+    const stockHip = String((stock && stock.fireAnim) || (entry && entry.fireAnim) || '').trim();
+    const stockIdle = String((stock && stock.idleAnim) || (entry && entry.idleAnim) || '').trim();
+    return { catalog, wname, stockAds, stockHip, stockIdle };
+  }
+
+  function fireAnimStatus(value) {
+    const val = String(value || '').trim();
+    const { catalog, stockAds, stockHip, stockIdle } = fireAnimContext();
+    const gameId = (S.session && S.session.game) || S.game || '';
+    const t4Note = gameId && gameId !== 'iw5' ? ' · exports to game (3D anim preview is MW3-only)' : '';
+    if (!val) return 'Empty (no ADS fire animation)' + t4Note;
+    const low = val.toLowerCase();
+    if (stockAds && val === stockAds) {
+      return (low.includes('idle') ? 'Stock ADS anim (idle · flat)' : 'Stock ADS fire anim') + t4Note;
+    }
+    if ((stockIdle && val === stockIdle) || low.includes('idle')) {
+      return 'Flattened (idle anim · no visual fire kick)' + t4Note;
+    }
+    if (stockHip && val === stockHip) return 'Using this gun’s hip fire anim' + t4Note;
+    const curCat = (S.weapon && S.weapon.category) || '';
+    const adsMatches = catalog.filter((x) => x.adsFireAnim === val);
+    if (adsMatches.length) {
+      const names = adsMatches.filter((x) => !/jugg/i.test(x.name));
+      const pick = (names.length ? names : adsMatches);
+      const list = pick.slice(0, 2).map((x) => x.display);
+      const cross = curCat && pick.every((x) => x.category && x.category !== curCat)
+        ? ' · cross-class (check grip in-game)' : '';
+      return `Swapped from ${list.join(' / ')}${cross}${t4Note}`;
+    }
+    const hipMatches = catalog.filter((x) => x.fireAnim === val);
+    if (hipMatches.length) {
+      const names = hipMatches.filter((x) => !/jugg/i.test(x.name));
+      const pick = (names.length ? names : hipMatches);
+      const list = pick.slice(0, 2).map((x) => x.display);
+      const cross = curCat && pick.every((x) => x.category && x.category !== curCat)
+        ? ' · cross-class (check grip in-game)' : '';
+      return `Swapped from ${list.join(' / ')} (hip fire)${cross}${t4Note}`;
+    }
+    return 'Custom animation' + t4Note;
+  }
+
+  function syncFireAnimControl(ctrl, value) {
+    const val = String(value || '').trim();
+    const { catalog, wname, stockAds, stockHip, stockIdle } = fireAnimContext();
+    const { select, reinstate } = ctrl;
+    select.innerHTML = '';
+
+    const own = el('optgroup');
+    own.label = 'This gun';
+    const ownSeen = new Set();
+    const addOpt = (parent, v, text) => {
+      const opt = el('option', '', text);
+      opt.value = v;
+      parent.append(opt);
+    };
+    if (stockAds) {
+      addOpt(own, stockAds, `Stock ADS fire — ${stockAds}`);
+      ownSeen.add(stockAds);
+    }
+    if (stockHip && !ownSeen.has(stockHip)) {
+      addOpt(own, stockHip, `This gun’s hip fire — ${stockHip}`);
+      ownSeen.add(stockHip);
+    }
+    if (stockIdle && !ownSeen.has(stockIdle)) {
+      addOpt(own, stockIdle, `No kick (this gun’s idle) — ${stockIdle}`);
+      ownSeen.add(stockIdle);
+    }
+    addOpt(own, '', 'Empty (no ADS fire anim)');
+    ownSeen.add('');
+    select.append(own);
+
+    const byCat = new Map();
+    for (const item of catalog) {
+      const cat = item.category || 'other';
+      const ads = item.adsFireAnim || '';
+      const hip = item.fireAnim || '';
+      const adsIsIdle = !ads || ads.toLowerCase().includes('idle');
+      const pick = !adsIsIdle ? ads : (hip && !hip.toLowerCase().includes('idle') ? hip : '');
+      if (!pick) continue;
+      if (item.name === wname || ownSeen.has(pick)) continue;
+      if (!byCat.has(cat)) byCat.set(cat, { seen: new Set(), opts: [] });
+      const bucket = byCat.get(cat);
+      if (bucket.seen.has(pick)) continue;
+      bucket.seen.add(pick);
+      const tag = adsIsIdle ? ' (hip fire)' : '';
+      bucket.opts.push({ value: pick, label: `${item.display}${tag} — ${pick}` });
+    }
+    for (const [cat, bucket] of byCat.entries()) {
+      if (!bucket.opts.length) continue;
+      const grp = el('optgroup');
+      grp.label = 'Swap from ' + (FIRE_ANIM_CAT_LABELS[cat] || prettyGroup(cat));
+      for (const o of bucket.opts) addOpt(grp, o.value, o.label);
+      select.append(grp);
+    }
+
+    const allValues = new Set(Array.from(select.options).map((o) => o.value));
+    if (!allValues.has(val)) {
+      const custom = el('option', '', `Custom — ${val}`);
+      custom.value = val;
+      select.insertBefore(custom, select.firstChild);
+    }
+    select.value = val;
+    const gameId = (S.session && S.session.game) || S.game || '';
+    select.title = gameId && gameId !== 'iw5'
+      ? 'Swap ADS fire animation with another gun, flatten to idle, or reinstate stock. Exports into the game; live 3D fire-animation preview is MW3-only.'
+      : 'Swap ADS fire animation with another gun, flatten to idle, or reinstate stock. Cross-class swaps can shift hand/grip alignment in-game if the two guns differ.';
+
+    if (!stockAds) {
+      reinstate.hidden = true;
+    } else {
+      reinstate.hidden = false;
+      const isStock = val === stockAds;
+      reinstate.disabled = isStock;
+      reinstate.textContent = isStock ? 'Stock ✓' : '↺ Reinstate';
+      reinstate.title = isStock
+        ? `Already using this gun’s stock ADS fire animation (${stockAds})`
+        : `Reinstate this gun’s stock ADS fire animation (${stockAds})`;
+      ctrl.stockAds = stockAds;
+    }
   }
 
   /** Where crouch and prone stand beside a standing spread value: "all
@@ -3689,8 +3961,23 @@
 
     // slider, where a sane range is known
     const slot = el('div');
-    let sl = null, loB = null, hiB = null, fader = null;
-    if (spec.type !== 'bool' && spec.type !== 'string' && !spec.enum.length
+    let sl = null, loB = null, hiB = null, fader = null, fireAnim = null;
+    if (spec.name === 'adsFireAnim') {
+      row.classList.add('is-fire-anim');
+      const tools = el('div', 'fire-anim-tools');
+      const select = el('select', 'fire-anim-select');
+      select.setAttribute('aria-label', 'Swap ADS fire animation');
+      select.onchange = guard(() => commitCtl(spec, editing, select.value));
+      const reinstate = el('button', 'btn btn-sm fire-anim-reinstate', '↺ Reinstate');
+      reinstate.type = 'button';
+      fireAnim = { tools, select, reinstate, stockAds: '' };
+      reinstate.onclick = guard(() => {
+        if (fireAnim.stockAds) return commitCtl(spec, editing, fireAnim.stockAds);
+      });
+      syncFireAnimControl(fireAnim, value);
+      tools.append(select, reinstate);
+      slot.append(tools);
+    } else if (spec.type !== 'bool' && spec.type !== 'string' && !spec.enum.length
         && spec.min !== null && spec.min !== undefined && spec.max !== null && spec.max !== undefined) {
       sl = el('input', 'stat-slider');
       sl.type = 'range';
@@ -3786,7 +4073,7 @@
     }
     row.append(reset);
 
-    const ref = { spec, row, input, slider: sl, loB, hiB, fader, lamp, delta, help, origin, cmp, reset, stance };
+    const ref = { spec, row, input, slider: sl, loB, hiB, fader, fireAnim, lamp, delta, help, origin, cmp, reset, stance };
     if (S._stats) {
       if (quick) S._stats.quick.push(ref);
       else S._stats.rows.set(spec.name, ref);
@@ -3803,15 +4090,48 @@
     return [...S._stats.rows.entries(), ...S._stats.quick.map((r) => [r.spec.name, r])];
   }
 
+  /** Pick a slider step that feels smooth on a narrowed class range and never
+   *  snaps a stock/current float value off its own reference mark (e.g. a
+   *  schema step of 25 on a 100..400 band snapping stock 260 down to 250). */
+  function sliderStep(spec, rg, value) {
+    if (viewOf(spec)) return viewOf(spec).step;
+    const span = rg.hi - rg.lo;
+    if (!(span > 0)) return Number(spec.step) || 1;
+    const raw = Number(spec.step) || 0;
+    let st = raw || (spec.type === 'int' ? 1 : niceUnit(span / 200));
+    if (span / st < 40) {
+      const finer = niceUnit(span / 100);
+      if (finer < st) st = spec.type === 'int' ? Math.max(1, Math.round(finer)) : finer;
+    }
+    if (spec.type !== 'int') {
+      const ref = ctlRef(spec);
+      const checks = [Number(toCtl(spec, value))];
+      if (ref && ref.value !== null && ref.value !== undefined) checks.push(Number(ref.value));
+      const offGrid = (s) => checks.some((x) => {
+        if (!isFinite(x)) return false;
+        const q = (x - rg.lo) / s;
+        return Math.abs(q - Math.round(q)) > 1e-4;
+      });
+      while (offGrid(st) && st > span / 2000 && st > 1e-4) {
+        const m = Math.pow(10, Math.floor(Math.log10(st)));
+        const n = Math.round(st / m);
+        st = Number((n >= 5 ? 2 * m : n >= 2 ? 1 * m : 0.5 * m).toPrecision(6));
+      }
+    } else {
+      st = Math.max(1, Math.round(st));
+    }
+    return st;
+  }
+
   /** Put a row's slider on its range (controlRange, in the control's units:
    *  ctlRange) and label both ends. `value` is in the field's. */
   function sizeSlider(spec, sl, loB, hiB, value) {
     const rg = ctlRange(spec, value);
-    if (sl.min !== '' && Number(sl.min) === rg.lo && Number(sl.max) === rg.hi) return;
+    const st = sliderStep(spec, rg, value);
+    if (sl.min !== '' && Number(sl.min) === rg.lo && Number(sl.max) === rg.hi && Number(sl.step) === st) return;
     sl.min = rg.lo;
     sl.max = rg.hi;
-    sl.step = viewOf(spec) ? viewOf(spec).step
-      : spec.step || (spec.type === 'int' ? 1 : (rg.hi - rg.lo) / 200);
+    sl.step = st;
     // A range input announces only a number without this.
     sl.setAttribute('aria-label',
       (spec.label || spec.name) + ' slider, ' + rg.lo + ' to ' + rg.hi);
@@ -3895,7 +4215,10 @@
     if (!S._stats || !S.composed) return;
     for (const [name, ref] of rowRefs()) {
       if (ref.fader && ref.slider !== document.activeElement) {
-        paintFader(ref.spec, ref.slider, ref.fader, toCtl(ref.spec, S.composed.stats[name]));
+        const val = S.composed.stats[name];
+        sizeSlider(ref.spec, ref.slider, ref.loB, ref.hiB, val);
+        ref.slider.value = Number(toCtl(ref.spec, val)) || 0;
+        paintFader(ref.spec, ref.slider, ref.fader, toCtl(ref.spec, val));
       }
     }
   }
@@ -3982,6 +4305,15 @@
       S.habits[category] = (await api('/session/field-habits/' + encodeURIComponent(category))).fields;
     } catch (e) {
       S.habits[category] = null;     // a server from before the endpoint: every row shows
+    }
+  }
+
+  async function ensureFireAnims() {
+    if (S.fireAnims !== null) return;
+    try {
+      S.fireAnims = (await api('/session/fire-anims')).weapons || [];
+    } catch (e) {
+      S.fireAnims = [];
     }
   }
 
@@ -5212,7 +5544,8 @@
     const sub = $('#appFrameSub');
     if (!sub) return;
     const game = (S.games || []).find((g) => g.id === S.game);
-    sub.textContent = [isFieldUnit() ? 'Field Unit' : '', game ? game.display : '']
+    const look = isFieldUnit() ? 'Field Unit' : '';
+    sub.textContent = [look, game ? game.display : '']
       .filter(Boolean).join(' · ');
   }
 
@@ -6606,8 +6939,71 @@
   async function renderPane() {
     if (S.tab === 'stats') renderStats();
     else if (S.tab === 'variants') await renderVariants();
+    else if (S.tab === 'range') renderRange();
     else if (S.tab === 'changes') { /* on demand */ }
     else await refreshCharts();
+  }
+
+  let _gameSettingsGame = null;
+  async function ensureGameSettings() {
+    const g = S.game || 'iw5';
+    if (S.gameSettings && _gameSettingsGame === g) return S.gameSettings;
+    _gameSettingsGame = g;
+    try {
+      const cfg = await api('/game/settings?game=' + encodeURIComponent(g));
+      S.gameSettings = cfg;
+      if (S.range) S.range.setGameSettings(cfg);
+      const sl = $('#rangeSens');
+      const valEl = $('#rangeSensVal');
+      const fsl = $('#rangeFovScale');
+      const fovEl = $('#rangeFovInfo');
+      if (sl && isFinite(Number(cfg.sensitivity))) {
+        const sv = Number(cfg.sensitivity);
+        if (sv > Number(sl.max)) sl.max = String(Math.ceil(sv));
+        sl.value = String(sv);
+        if (valEl) valEl.textContent = sv.toFixed(1);
+      }
+      const fov = Number(cfg.cg_fov) || 65;
+      const sc = Number(cfg.cg_fovScale) || 1;
+      if (fsl) {
+        if (sc > Number(fsl.max)) fsl.max = String(Math.ceil(sc * 10) / 10);
+        if (sc < Number(fsl.min)) fsl.min = String(Math.floor(sc * 10) / 10);
+        fsl.value = String(sc);
+      }
+      if (fovEl) {
+        const eff = Math.round(fov * sc);
+        fovEl.textContent = `${sc.toFixed(2)} (${eff}°)`;
+        fovEl.title = (cfg.found ? `From ${cfg.path}\n` : 'Default MW3 settings\n')
+          + `cg_fov ${fov} · cg_fovScale ${sc} · sensitivity ${cfg.sensitivity} · m_yaw ${cfg.m_yaw}`;
+      }
+    } catch (_e) {
+      /* keep stock defaults */
+    }
+    return S.gameSettings;
+  }
+
+  function renderRange() {
+    const cv = $('#rangeCanvas');
+    if (!cv || !window.ShootingRange || !S.weapon || !S.composed) return;
+    if (!S.range) S.range = new window.ShootingRange(cv);
+    if (S.gameSettings) S.range.setGameSettings(S.gameSettings);
+    ensureGameSettings();
+    syncSightButtons();
+    const model3d = resolveSightAsset(
+      getSightModel(S.weapon.name, S.attachments, S.chartOpts.sight.reticle),
+      S.composed.stats,
+    );
+    const bits = S.attachments.map(attLabel).concat((S.profs || []).map(layerLabel));
+    const label = (S.weapon.display || S.weapon.name) + (bits.length ? ' + ' + bits.join(' + ') : '');
+    S.range.setWeapon({
+      weapon: S.weapon.name,
+      label,
+      stats: S.composed.stats,
+      silenced: S.attachments.some((t) => t === 'silencer' || t.startsWith('silencer')),
+      model3d,
+      figure: sightFigure(),
+    });
+    S.range.start();
   }
 
   function renderEmpty() {
@@ -8695,11 +9091,322 @@
     return wrap;
   }
 
+  // Cache of extracted 3D weapon + attachment meshes for Sight Preview's 3D modes.
+  // Keyed by `${game}:${weapon}:${reticle}:${attachments}` so side-by-side
+  // comparisons and 3D Iron Sights vs 3D Red Dot toggles work instantly.
+  const sightModels = new Map();
+  const sightRedDotAvail = new Map(); // `${game}:${weapon}` -> boolean
+  const SIGHT_OPTIC_TAGS = new Set([
+    'tag_red_dot', 'tag_eotech', 'tag_acog_2', 'tag_thermal_scope',
+    'tag_hamr_hybrid', 'tag_cheytac_scope',
+  ]);
+
+  const FLAT_FIRE_ANIM = { fps: 30, frames: [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]] };
+  const sightFireAnims = new Map(); // `${game}:${animLower}` -> { loading, anim }
+
+  function getSwappedFireAnim(animName) {
+    const nm = String(animName || '').trim().toLowerCase();
+    const gameId = (S.session && S.session.game) || S.game || '';
+    if (!nm || gameId !== 'iw5') return null;
+    const key = `${gameId}:${nm}`;
+    const hit = sightFireAnims.get(key);
+    if (hit) return hit.anim || null;
+    const entry = { loading: true, anim: null };
+    sightFireAnims.set(key, entry);
+    (async () => {
+      try {
+        const r = await api('/weaponart/' + gameId + '/fireanim/' + encodeURIComponent(nm));
+        entry.anim = r && r.anim ? r.anim : null;
+      } catch (e) {
+        entry.anim = null;
+      }
+      entry.loading = false;
+      if (entry.anim) {
+        repaintCharts();
+        if (S.tab === 'range' && S.range && S.weapon && S.composed) {
+          const m = getSightModel(S.weapon.name, S.attachments, S.chartOpts.sight.reticle);
+          if (m) S.range.setModel(resolveSightAsset(m, S.composed.stats), sightFigure());
+        }
+      }
+    })();
+    return null;
+  }
+
+  function resolveSightAsset(asset, stats) {
+    if (!asset || !stats) return asset;
+    let adsAnim = asset.adsFireAnim;
+    let hipAnim = asset.hipFireAnim;
+    if ('adsFireAnim' in stats) {
+      const nm = String(stats.adsFireAnim || '').trim().toLowerCase();
+      if (!nm || nm.includes('idle')) adsAnim = FLAT_FIRE_ANIM;
+      else if (asset.adsFireAnimName && nm !== asset.adsFireAnimName) {
+        const swapped = getSwappedFireAnim(nm);
+        if (swapped) adsAnim = swapped;
+      }
+    }
+    if ('fireAnim' in stats) {
+      const nm = String(stats.fireAnim || '').trim().toLowerCase();
+      if (!nm || nm.includes('idle')) hipAnim = FLAT_FIRE_ANIM;
+      else if (asset.hipFireAnimName && nm !== asset.hipFireAnimName) {
+        const swapped = getSwappedFireAnim(nm);
+        if (swapped) hipAnim = swapped;
+      }
+    }
+    if (adsAnim === asset.adsFireAnim && hipAnim === asset.hipFireAnim) return asset;
+    return Object.assign({}, asset, { adsFireAnim: adsAnim, hipFireAnim: hipAnim });
+  }
+
+  function getSightModel(weaponName, attachments, reticleMode) {
+    if (!weaponName || S.game !== 'iw5') return null;
+    const mode = reticleMode === 'reddot3d' ? 'reddot3d' : 'irons3d';
+    const atts = (attachments || []).slice().sort();
+    const key = `${S.game}:${weaponName}:${mode}:${atts.join(',')}`;
+    const hit = sightModels.get(key);
+    if (hit) return hit.asset || null;
+    const entry = { loading: true, asset: null };
+    sightModels.set(key, entry);
+    (async () => {
+      try {
+        const plan = await api('/weaponart/' + S.game + '/weapon/' + encodeURIComponent(weaponName));
+        if (plan.state !== 'ready' || !plan.mesh) {
+          entry.loading = false;
+          if (plan.state === 'extracting') {
+            sightModels.delete(key);
+            setTimeout(() => repaintCharts(), 1500);
+          }
+          return;
+        }
+        const baseMesh = plan.viewMesh || plan.mesh;
+        const baseModel = plan.viewModel || plan.model || weaponName;
+        const attMap = plan.viewMesh ? (plan.viewAttachments || {}) : (plan.attachments || {});
+        const reflexTok = Object.keys(attMap).find((t) => attMap[t] && attMap[t].tag === 'tag_red_dot');
+        sightRedDotAvail.set(`${S.game}:${weaponName}`, !!reflexTok);
+
+        const mesh = Object.assign({ name: baseModel }, baseMesh);
+        let tokens = atts.filter((t) => attMap[t]);
+        if (mode === 'reddot3d' && reflexTok) {
+          // Force the gun's 3D red dot onto tag_red_dot (replacing any other optic).
+          tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
+          tokens.push(reflexTok);
+        } else if (mode === 'irons3d') {
+          // Pure 3D iron sights: drop optic mounts while keeping silencers/underbarrels.
+          tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
+        }
+
+        const mounts = [];
+        let hasOptic = false;
+        for (const t of tokens) {
+          const info = attMap[t];
+          try {
+            const am = await modelMesh(info.model);
+            if (am) {
+              mounts.push({ tag: info.tag, mesh: Object.assign({ name: info.model }, am) });
+              if (SIGHT_OPTIC_TAGS.has(info.tag)) hasOptic = true;
+            }
+          } catch (e) { /* skip missing attachment mesh */ }
+        }
+        entry.asset = {
+          mesh, mounts, hasOptic, hasRedDot: !!reflexTok,
+          adsFireAnim: plan.adsFireAnim || null,
+          hipFireAnim: plan.hipFireAnim || null,
+          adsFireAnimName: plan.adsFireAnimName || null,
+          hipFireAnimName: plan.hipFireAnimName || null,
+        };
+        entry.loading = false;
+        syncSightButtons();
+        repaintCharts();
+        if (S.tab === 'range' && S.range && S.weapon && S.weapon.name === weaponName) {
+          S.range.setModel(resolveSightAsset(entry.asset, S.composed && S.composed.stats), sightFigure());
+        }
+      } catch (e) {
+        entry.loading = false;
+      }
+    })();
+    return null;
+  }
+
+  function currentGunHasRedDot() {
+    if (!S.weapon) return true;
+    const k = `${S.game}:${S.weapon.name}`;
+    if (sightRedDotAvail.has(k)) return sightRedDotAvail.get(k);
+    // Before model metadata loads, infer from the weapon's own attachment list.
+    return (S.weapon.attachments || []).some((t) => t === 'reflex' || t.startsWith('reflex'));
+  }
+
+  function syncSightButtons() {
+    const so = S.chartOpts.sight;
+    const canRedDot = currentGunHasRedDot();
+    if (!canRedDot && so.reticle === 'reddot3d') so.reticle = 'irons3d';
+    const modeLabel = { combined: 'Combined', gun: 'Gun kick', view: 'View kick' };
+    $$('[data-sight="mode"], #btnSightMode').forEach((b) => {
+      b.textContent = modeLabel[so.channel] || 'Combined';
+      b.classList.toggle('is-on', so.channel !== 'view');
+    });
+    $$('[data-sight="reticle"], #btnSightReticle').forEach((b) => {
+      b.disabled = !canRedDot;
+      b.textContent = !canRedDot ? '3D irons' : (so.reticle === 'reddot3d' ? '3D red dot' : '3D irons');
+      b.classList.toggle('is-on', canRedDot && so.reticle === 'reddot3d');
+      b.title = canRedDot
+        ? 'Switch between 3D iron sights and 3D red-dot sight'
+        : 'Red dot sight is not available on this weapon';
+    });
+    $$('[data-sight="hold"], #btnSightHold').forEach((b) => {
+      b.setAttribute('aria-pressed', String(!!so.hold));
+      b.classList.toggle('is-on', !!so.hold);
+    });
+    $$('[data-sight="speed"], #btnSightSpeed').forEach((b) => {
+      b.textContent = so.speed + '×';
+      b.classList.toggle('is-on', so.speed < 0.99);
+    });
+  }
+
+  function cycleSightMode() {
+    const order = ['combined', 'gun', 'view'];
+    const cur = S.chartOpts.sight.channel || 'combined';
+    S.chartOpts.sight.channel = order[(order.indexOf(cur) + 1) % order.length];
+    syncSightButtons();
+    repaintCharts();
+    if (mv.firing) syncModelFire(true);
+  }
+  function toggleSightReticle() {
+    if (!currentGunHasRedDot()) return;
+    S.chartOpts.sight.reticle = S.chartOpts.sight.reticle === 'reddot3d' ? 'irons3d' : 'reddot3d';
+    syncSightButtons();
+    repaintCharts();
+    if (S.tab === 'range') renderRange();
+  }
+  function toggleSightHold() {
+    S.chartOpts.sight.hold = !S.chartOpts.sight.hold;
+    syncSightButtons();
+    repaintCharts();
+  }
+  function cycleSightSpeed() {
+    const speeds = [1, 0.5, 0.25];
+    const i = speeds.indexOf(S.chartOpts.sight.speed);
+    S.chartOpts.sight.speed = speeds[(i + 1) % speeds.length];
+    syncSightButtons();
+    repaintCharts();
+  }
+
+  /** Compact sight-preview action strip for the Stats drawer copy too. */
+  function sightActions() {
+    const wrap = animActions('burst');
+    const mk = (kind, text, title, fn) => {
+      const b = el('button', 'btn btn-ghost btn-sm', text);
+      b.type = 'button';
+      b.dataset.sight = kind;
+      b.title = title;
+      b.onclick = fn;
+      return b;
+    };
+    const mode = mk('mode', 'Combined', 'Switch between combined, gun kick only, and view kick only', cycleSightMode);
+    const ret = mk('reticle', '3D irons', 'Switch between 3D iron sights and 3D red-dot sight (when available)', toggleSightReticle);
+    const hold = mk('hold', 'Hold aim', 'Counter the average climb like pulling down on the mouse', toggleSightHold);
+    const spd = mk('speed', '1×', 'Cycle playback speed (1x / 0.5x / 0.25x)', cycleSightSpeed);
+    wrap.prepend(mode, ret, hold, spd);
+    // Sync initial state since the node isn't in the document yet.
+    const so = S.chartOpts.sight;
+    const canRedDot = currentGunHasRedDot();
+    const modeLabel = { combined: 'Combined', gun: 'Gun kick', view: 'View kick' };
+    mode.textContent = modeLabel[so.channel] || 'Combined';
+    mode.classList.toggle('is-on', so.channel !== 'view');
+    ret.disabled = !canRedDot;
+    ret.textContent = !canRedDot ? '3D irons' : (so.reticle === 'reddot3d' ? '3D red dot' : '3D irons');
+    ret.classList.toggle('is-on', canRedDot && so.reticle === 'reddot3d');
+    hold.setAttribute('aria-pressed', String(!!so.hold));
+    hold.classList.toggle('is-on', !!so.hold);
+    spd.textContent = so.speed + '×';
+    spd.classList.toggle('is-on', so.speed < 0.99);
+    return wrap;
+  }
+
+  function sightFigure() {
+    if (!ensureFigure()) return null;
+    return isFieldUnit()
+      ? (h, t) => S.figure.wire(h, t.accent, t.glow, 0.35)
+      : (h, t) => S.figure.image(h, t.dim, true);
+  }
+
+  function currentEditLabel() {
+    const t = editingTarget();
+    if (t) return t.label;
+    const pinned = S.compare.find((c) => c.key === selfKey());
+    return pinned ? pinned.label : null;
+  }
+
   function paintRecoil(d, opt) {
     const { r, colors } = d;
     const shown = shownSeries(d);
     const hi = S.highlight;
+    const editLbl = currentEditLabel();
     const sync = ((opt && opt.prefix) || 'chart') + ':recoil';
+    const ch = r.channel || S.chartOpts.recoil.channel || 'view';
+    const chWords = { view: 'view kick', gun: 'gun kick (visual)', combined: 'combined recoil' };
+    const chName = chWords[ch] || 'view kick';
+
+    // Live first-person visual recoil & sight simulator
+    const withBurst = shown.filter((s) => s.burst);
+    const sightCanvas = mount(opt, 'RecoilSight');
+    if (sightCanvas && Charts.sight) {
+      if (!S.gameSettings) ensureGameSettings().then(() => repaintSightCharts());
+      const so = S.chartOpts.sight;
+      syncSightButtons();
+      // Map each series label back to its weapon name + attachments so 3D Irons
+      // and 3D Red Dot modes load the exact viewmodel & attachments per weapon.
+      const tByLabel = new Map(chartTargets().map((t) => [t.label, t]));
+      const sightInst = Charts.sight(sightCanvas).draw({
+        height: hgt(opt, 'tall', 330),
+        series: withBurst.map((s) => {
+          const tgt = tByLabel.get(s.label);
+          return {
+            label: s.label,
+            color: colors.get(s.label),
+            editing: s.label === editLbl,
+            adsZoomFov: (s.label === editLbl && S.composed && S.composed.stats)
+              ? Number(S.composed.stats.adsZoomFov) || 50 : 50,
+            model3d: tgt ? resolveSightAsset(
+              getSightModel(tgt.weapon, tgt.attachments, so.reticle),
+              s.label === editLbl && S.composed ? S.composed.stats : null,
+            ) : null,
+            burst: s.burst,
+            mean: s.mean || s.shots,
+          };
+        }),
+        gameSettings: S.gameSettings,
+        channel: so.channel,
+        sight: so.reticle,
+        holdOnTarget: so.hold,
+        speed: so.speed,
+        distance: so.distance,
+        ads: r.mode === 'ads',
+        figure: sightFigure(),
+        onLoop: rollBurst,
+        highlight: hi,
+        playing: false,
+        resume: !!(opt && opt.resume),
+      });
+      if (withBurst.length) {
+        let restartS = !(opt && opt.resume);
+        animate(sightCanvas, 'burst', {
+          play: () => {
+            if (restartS) sightInst.seek(0);
+            restartS = false;
+            sightInst.setPlaying(true);
+            prefetchBurst();
+          },
+          park: () => sightInst.stopAnim(),
+          pause: () => sightInst.showAll(),
+        }, animWanted('burst'));
+      }
+      const sn = mount(opt, 'SightNote');
+      if (sn) {
+        sn.textContent = withBurst.length >= 2
+          ? 'side-by-side comparison · new pattern every loop'
+          : withBurst.length
+            ? `live 5 ms spring · peak visual kick ${Charts.fmtNum(withBurst[0].burst.peakGunPitchDeg)}°↑`
+            : '';
+      }
+    }
 
     const cone = shown.map((s) => ({
       label: s.label, color: colors.get(s.label), path: true,
@@ -8715,7 +9422,6 @@
     // One trigger pull, at the gun's own rate. The envelope above is what the
     // weapon does on average; this is what it did that time, which is the only
     // thing a player ever actually sees.
-    const withBurst = shown.filter((s) => s.burst);
     const burst = Charts.scatter(mount(opt, 'RecoilBurst'), {
       height: hgt(opt, 'tall', 400), xLabel: 'horizontal offset (degrees)',
       yLabel: 'vertical offset (degrees)', yZero: false, highlight: hi, sync,
@@ -8765,11 +9471,11 @@
     const mode = r.mode === 'ads' ? 'aiming' : 'hipfire';
     const note = mount(opt, 'RecoilNote');
     if (note) {
-      note.textContent = `${mode} view kick · line is the average pattern, dust is every `
+      note.textContent = `${mode} ${chName} · line is the average pattern, dust is every `
         + `simulated shot, dashed outline holds ${pct}% of them`;
       note.title = r.note || '';
     }
-    renderRecoilReadout(mount(opt, 'RecoilReadout'), shown, colors, mode);
+    renderRecoilReadout(mount(opt, 'RecoilReadout'), shown, colors, mode, ch);
 
     // Line is the average shot; the band is where the middle 90% of them
     // landed. Averages alone flatter a gun -- two weapons can climb the same
@@ -8800,9 +9506,10 @@
     })));
   }
 
-  // One roll at a time: both the tab's chart and the drawer's copy sit in the
-  // same loop, and two overlapping fetches would fight over the same cache.
+  // One roll at a time: both the tab's chart, the sight simulator and the
+  // drawer's copy sit in the same loop, so guard against two wrapping back-to-back.
   let burstRolling = false;
+  let lastRollAt = 0;
   //: The next pattern, fetched during the loop that precedes it.
   let burstNext = null;
 
@@ -8827,7 +9534,7 @@
     try {
       const seed = Math.floor(Math.random() * 1e9);
       const r = await post('/analysis/burst',
-        { targets, shots: o.shots, mode: o.mode, burstSeed: seed });
+        { targets, shots: o.shots, useMagSize: !!o.useMagSize, mode: o.mode, channel: o.channel, burstSeed: seed });
       burstNext = { seed, series: r.series, sig: targetSig(targets) };
     } catch (e) {
       // A dropped burst just means the next loop replays the current one.
@@ -8849,6 +9556,9 @@
     const o = S.chartOpts.recoil;
     const d = S.chartData.recoil;
     if (o.lockBurst || !d) { burstNext = null; return; }
+    const tNow = performance.now();
+    if (tNow - lastRollAt < 250) return;
+    lastRollAt = tNow;
     const targets = chartTargets();
     if (burstNext && targets.length && burstNext.sig === targetSig(targets)) {
       for (const s of d.r.series) {
@@ -8882,7 +9592,7 @@
    * Printing the inputs makes the connection to the stat rows unmissable, and
    * says plainly which fields are not wired to this plot at all.
    */
-  function renderRecoilReadout(host, shown, colors, mode) {
+  function renderRecoilReadout(host, shown, colors, mode, ch) {
     if (!host) return;
     host.innerHTML = '';
     if (!shown.length) { host.hidden = true; return; }
@@ -8900,22 +9610,34 @@
         b.append(el('span', 'readout-label', label), el('span', 'readout-value', value));
         stats.append(b);
       };
-      add('pitch', fmtRange(sm.pitchRange));
-      add('yaw', fmtRange(sm.yawRange));
-      add('recentre', Charts.fmtNum(sm.centerSpeed));
+      if (ch !== 'gun') {
+        add('view pitch', fmtRange(sm.pitchRange));
+        add('view yaw', fmtRange(sm.yawRange));
+        add('recentre', Charts.fmtNum(sm.centerSpeed));
+      }
+      if (ch !== 'view') {
+        add('gun pitch', fmtRange(sm.gunKickPitch));
+        add('gun yaw', fmtRange(sm.gunKickYaw));
+        add('gun accel', Charts.fmtNum(sm.gunKickAccel));
+      }
       add('climb', Charts.fmtNum(sm.totalClimbDeg) + '°');
       add('spread', Charts.fmtNum(sm.horizontalRangeDeg) + '°');
       host.append(row);
     }
     const p = mode === 'aiming' ? 'ads' : 'hip';
     const other = mode === 'aiming' ? 'hip' : 'ads';
-    const bits = [`Driven by ${p}ViewKick* and fireTime.`,
-                  `${other}ViewKick* only shows in ${mode === 'aiming' ? 'Hipfire' : 'Aiming'} mode.`,
-                  'GunKick fields are cosmetic (they move the weapon model, not the'
-                  + ' bullets), so they are never plotted here.'];
-    if (identicalKick()) {
+    const bits = ch === 'gun'
+      ? [`Driven by ${p}GunKick* (5 ms spring-damper) and gunMaxPitch/Yaw — plotting peak visual jolt per shot.`,
+         'Negative gunKickPitch kicks the muzzle up; positive dips it down against camera climb.']
+      : ch === 'combined'
+        ? [`Driven by ${p}ViewKick* + ${p}GunKick* and fireTime.`,
+           `${other}* fields show in ${mode === 'aiming' ? 'Hipfire' : 'Aiming'} mode.`]
+        : [`Driven by ${p}ViewKick* and fireTime.`,
+           `${other}ViewKick* only shows in ${mode === 'aiming' ? 'Hipfire' : 'Aiming'} mode.`,
+           'Switch Channel to Gun kick or Combined to include visual weapon-model recoil.'];
+    if (ch !== 'gun' && identicalKick()) {
       bits.push('This weapon\u2019s hip and ADS view kick are identical, so the Aim control'
-                + ' will not change the pattern.');
+                + ' will not change the view-kick pattern.');
     }
     host.append(el('div', 'readout-hint', bits.join(' ')));
   }
@@ -9136,12 +9858,18 @@
       + 'decay rate are the exception: they act on the engine’s normalised 0–1 '
       + 'spread scale, not on degrees.'],
   };
-  const GUN_KICK_HINTS = ['Shakes the weapon model only. It never moves a shot or a '
-    + 'chart, so tune it for feel.'];
+  const ADS_GUN_KICK_HINTS = [
+    'Pitches and yaws the sights on a 5 ms spring-damper (negative pitch kicks the muzzle up, positive dips it down; Accel is return-spring strength).',
+    'Shown live in the Sight preview and Gun kick / Combined channels. In MW3 while aiming, leftover gun kick also rotates the bullet trace.',
+  ];
+  const HIP_GUN_KICK_HINTS = [
+    'Pitches and yaws the weapon model on a 5 ms spring-damper (negative pitch kicks up, positive dips down; Accel is return-spring strength). Cosmetic from the hip.',
+  ];
   const VIEW_KICK_HINTS = [
-    'Turns your view, and the shot follows. The charts simulate these.',
-    'Reduced kick sits here despite its gun-kick name: the engine scales both '
-      + 'kinds of kick with it.',
+    'Rotates your camera, and the bullets follow. Shown as real recoil in the charts and Sight preview.',
+  ];
+  const REDUCED_KICK_HINTS = [
+    'Scales both view kick and gun kick on the opening rounds of a magazine (despite the GunKick field name).',
   ];
 
   /** One or more hints as notes: tape in Field Unit, the drawer's note in
@@ -9157,31 +9885,25 @@
   /**
    * Blocks a drawer's rows are split into, matched on the field-name prefix.
    *
-   * Recoil is thirty fields whose names are four near-identical families --
-   * ads/hip crossed with gun/view kick -- and as one flat list of "ADS gun
-   * kick pitch min" they are genuinely hard to read: the eye has to parse four
-   * words of every label to find out which block it is in. Splitting them says
-   * it once per block instead. Each block collapses on its own, so the two
-   * cosmetic gun-kick halves can be shut away, leaving the ten fields that
-   * actually move a bullet.
-   *
-   * Order follows the schema's, which is also the game's own field order.
+   * Keeping Reduced kick in its own block ensures all four kick groups start
+   * identically on [Pitch Min | Pitch Max] and [Yaw Min | Yaw Max] instead of
+   * getting staggered by opening-round fields.
    */
   const GROUP_SUBGROUPS = {
     recoil: [
-      { key: 'adsGunKick', label: 'ADS gun kick', note: 'cosmetic, moves the model only',
-        hints: GUN_KICK_HINTS },
-      { key: 'adsViewKick', label: 'ADS view kick', note: 'moves your aim',
-        hints: VIEW_KICK_HINTS,
-        // Named adsGunKick*, but BG_WeaponFireRecoil scales the view kick with
-        // them too, so they belong beside the fields that move a bullet rather
-        // than among the cosmetic ones their names sort them into.
-        also: ['adsGunKickReducedKickBullets', 'adsGunKickReducedKickPercent'] },
-      { key: 'hipGunKick', label: 'Hip gun kick', note: 'cosmetic, moves the model only',
-        hints: GUN_KICK_HINTS },
-      { key: 'hipViewKick', label: 'Hip view kick', note: 'moves your aim',
-        hints: VIEW_KICK_HINTS,
-        also: ['hipGunKickReducedKickBullets', 'hipGunKickReducedKickPercent'] },
+      { key: 'adsGunKick', label: 'ADS gun kick', note: 'visual sight kick · affects ADS aim in MW3',
+        hints: ADS_GUN_KICK_HINTS,
+        also: ['gunMaxPitch', 'gunMaxYaw', 'adsFireAnim'] },
+      { key: 'adsViewKick', label: 'ADS view kick', note: 'moves your camera & aim',
+        hints: VIEW_KICK_HINTS },
+      { key: 'hipGunKick', label: 'Hip gun kick', note: 'visual model kick · cosmetic from hip',
+        hints: HIP_GUN_KICK_HINTS },
+      { key: 'hipViewKick', label: 'Hip view kick', note: 'moves your camera & aim',
+        hints: VIEW_KICK_HINTS },
+      { key: 'reducedKick', label: 'Reduced kick', note: 'opening rounds · scales view & gun kick',
+        hints: REDUCED_KICK_HINTS,
+        also: ['adsGunKickReducedKickBullets', 'adsGunKickReducedKickPercent',
+               'hipGunKickReducedKickBullets', 'hipGunKickReducedKickPercent'] },
     ],
   };
 
@@ -9210,6 +9932,7 @@
         ? claimed.get(f.name) === spec
         : f.name.startsWith(spec.key)));
       if (!mine.length) continue;
+      mine.sort((a, b) => (a.name === 'adsFireAnim' ? 1 : 0) - (b.name === 'adsFireAnim' ? 1 : 0));
       mine.forEach((f) => taken.add(f.name));
       out.push(Object.assign({}, spec, { fields: mine }));
     }
@@ -9228,6 +9951,7 @@
       { name: 'Ttk', title: 'Time to kill' },
       { name: 'Stk', title: 'Shots to kill' }] },
     recoil: { kind: 'recoil', prefix: 'srec', panels: [
+      { name: 'RecoilSight', title: 'Sight & visual recoil', tall: true, anim: 'burst' },
       { name: 'RecoilCone', title: 'Shot pattern', tall: true },
       { name: 'RecoilBurst', title: 'One burst', tall: true, anim: 'burst' },
       { name: 'RecoilClimb', title: 'Vertical climb' },
@@ -9285,9 +10009,10 @@
       const fig = el('figure', 'chart-card' + (panel.tall ? ' is-tall' : ''));
       const cap = el('figcaption');
       cap.append(el('span', '', panel.title));
-      // An animated panel gets the same two buttons as its full-size twin, and
+      // An animated panel gets the same buttons as its full-size twin, and
       // they drive the same state: pausing here pauses it there.
-      if (panel.anim) cap.append(animActions(panel.anim));
+      if (panel.name === 'RecoilSight') cap.append(sightActions());
+      else if (panel.anim) cap.append(animActions(panel.anim));
       fig.append(cap);
       const cv = el('canvas');
       cv.id = spec.prefix + panel.name;
@@ -9326,6 +10051,10 @@
       for (const panel of spec.panels) {
         Charts.at($('#' + spec.prefix + panel.name)).stopAnim();
       }
+    }
+    if (!only) {
+      Charts.at($('#acrRecoilSight')).stopAnim();
+      Charts.at($('#acrRecoilBurst')).stopAnim();
     }
   }
 
@@ -9383,17 +10112,50 @@
       toggle('Akimbo (both hands)', 'shared', 'dualWield'),
     ]);
     syncAkimboControl();
+    const recoilShots = range('Shots', 'recoil', 'shots', 1, 100, 1);
+    const recoilMag = toggle('Use mag size', 'recoil', 'useMagSize');
+    const rShotsInput = recoilShots.querySelector('input');
+    const rMagInput = recoilMag.querySelector('input');
+    if (rShotsInput && rMagInput) {
+      const origChange = rShotsInput.onchange;
+      rShotsInput.onchange = guard(async (e) => {
+        if (S.chartOpts.recoil.useMagSize) {
+          S.chartOpts.recoil.useMagSize = false;
+          rMagInput.checked = false;
+        }
+        await origChange.call(rShotsInput, e);
+      });
+    }
     ctrl($('#recoilControls'), [
-      range('Shots', 'recoil', 'shots', 1, 60, 1),
+      recoilMag,
+      recoilShots,
       choice('Aim', 'recoil', 'mode', [['hip', 'Hipfire'], ['ads', 'Aiming']]),
+      choice('Channel', 'recoil', 'channel', [
+        ['combined', 'Combined'], ['view', 'View kick'], ['gun', 'Gun kick (visual)'],
+      ]),
       range('Samples', 'recoil', 'samples', 1, 300, 1),
       toggle('Lock burst pattern', 'recoil', 'lockBurst'),
     ]);
+    const spreadDur = range('Fire for', 'spread', 'duration', 0.2, 6, 0.1, 's');
+    const spreadMag = toggle('Use mag size', 'spread', 'useMagSize');
+    const sDurInput = spreadDur.querySelector('input');
+    const sMagInput = spreadMag.querySelector('input');
+    if (sDurInput && sMagInput) {
+      const origChange = sDurInput.onchange;
+      sDurInput.onchange = guard(async (e) => {
+        if (S.chartOpts.spread.useMagSize) {
+          S.chartOpts.spread.useMagSize = false;
+          sMagInput.checked = false;
+        }
+        await origChange.call(sDurInput, e);
+      });
+    }
     ctrl($('#spreadControls'), [
       choice('Stance', 'spread', 'stance', [['stand', 'Standing'], ['crouch', 'Crouched'], ['prone', 'Prone']]),
       toggle('All stances on crosshair', 'spread', 'allStances'),
       toggle('Moving', 'spread', 'moving'),
-      range('Fire for', 'spread', 'duration', 0.2, 6, 0.1, 's'),
+      spreadMag,
+      spreadDur,
       range('FOV', 'spread', 'fov', 65, 110, 1),
       range('Screen height', 'spread', 'screenHeight', 480, 2160, 60, 'px'),
       range('Target at', 'spread', 'distance', 2, 60, 1, 'm'),
@@ -9496,6 +10258,25 @@
     });
 
     $('#weaponSearch').oninput = (e) => { S.search = e.target.value; renderTree(); };
+    let fieldSearchTimer = 0;
+    const fieldSearchEl = $('#fieldSearch');
+    if (fieldSearchEl) {
+      fieldSearchEl.oninput = (e) => {
+        S.fieldSearch = e.target.value;
+        clearTimeout(fieldSearchTimer);
+        const delay = S.fieldSearch.trim() ? 60 : 0;
+        fieldSearchTimer = setTimeout(() => renderStats(), delay);
+      };
+      fieldSearchEl.onkeydown = (e) => {
+        if (e.key === 'Escape' && fieldSearchEl.value) {
+          e.preventDefault();
+          S.fieldSearch = '';
+          fieldSearchEl.value = '';
+          clearTimeout(fieldSearchTimer);
+          renderStats();
+        }
+      };
+    }
     $('#variantFilter').oninput = () => paintVariants();
     $('#variantUseChips').onchange = (e) => {
       S.attachOnlyInVariants = e.target.checked;
@@ -9669,6 +10450,57 @@
     $('#btnBloomRestart').onclick = restartBloom;
     $('#btnBurstPlay').onclick = () => setAnimPlaying('burst', !animWanted('burst'));
     $('#btnBurstRoll').onclick = rollAgain;
+    if ($('#btnSightPlay')) $('#btnSightPlay').onclick = () => setAnimPlaying('burst', !animWanted('burst'));
+    if ($('#btnSightRoll')) $('#btnSightRoll').onclick = rollAgain;
+    if ($('#btnSightMode')) $('#btnSightMode').onclick = cycleSightMode;
+    if ($('#btnSightReticle')) $('#btnSightReticle').onclick = toggleSightReticle;
+    if ($('#btnSightHold')) $('#btnSightHold').onclick = toggleSightHold;
+    if ($('#btnSightSpeed')) $('#btnSightSpeed').onclick = cycleSightSpeed;
+    if ($('#btnRangeReticle')) $('#btnRangeReticle').onclick = toggleSightReticle;
+    if ($('#btnRangeStrafe')) $('#btnRangeStrafe').onclick = () => {
+      if (!S.range) renderRange();
+      if (!S.range) return;
+      S.range.strafe = !S.range.strafe;
+      const b = $('#btnRangeStrafe');
+      b.classList.toggle('is-on', S.range.strafe);
+      b.setAttribute('aria-pressed', String(S.range.strafe));
+    };
+    if ($('#btnRangeSound')) $('#btnRangeSound').onclick = () => {
+      if (!S.range) renderRange();
+      if (!S.range) return;
+      S.range.audio.muted = !S.range.audio.muted;
+      const on = !S.range.audio.muted;
+      const b = $('#btnRangeSound');
+      b.textContent = on ? 'Sound on' : 'Sound off';
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    };
+    if ($('#btnRangeAmmo')) $('#btnRangeAmmo').onclick = () => {
+      if (!S.range) renderRange();
+      if (!S.range) return;
+      const on = !S.range.unlimitedAmmo;
+      S.range.setUnlimitedAmmo(on);
+      const b = $('#btnRangeAmmo');
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    };
+    if ($('#rangeSens')) $('#rangeSens').oninput = (e) => {
+      const v = parseFloat(e.target.value) || 1.0;
+      if ($('#rangeSensVal')) $('#rangeSensVal').textContent = v.toFixed(1);
+      if (S.range) S.range.gameSens = v;
+    };
+    if ($('#rangeFovScale')) $('#rangeFovScale').oninput = (e) => {
+      const sc = parseFloat(e.target.value) || 1.0;
+      const fov = (S.gameSettings && Number(S.gameSettings.cg_fov)) || 65;
+      if (S.gameSettings) S.gameSettings.cg_fovScale = sc;
+      else S.gameSettings = { cg_fov: fov, cg_fovScale: sc, sensitivity: 1.0, m_yaw: 0.022, m_pitch: 0.022 };
+      if ($('#rangeFovInfo')) $('#rangeFovInfo').textContent = `${sc.toFixed(2)} (${Math.round(fov * sc)}°)`;
+      if (S.range) S.range.setGameSettings({ cg_fovScale: sc });
+      repaintSightCharts();
+    };
+    if ($('#btnRangeClearWall')) $('#btnRangeClearWall').onclick = () => { if (S.range) S.range.clearWall(); };
+    if ($('#btnRangeReset')) $('#btnRangeReset').onclick = () => { if (S.range) S.range.resetRange(); };
+    syncSightButtons();
     syncAnimButtons();
 
     // new mod
@@ -9696,8 +10528,8 @@
       // mod's game before it opens, so a no after that would leave the kept
       // session under the wrong schema. The form keeps what was typed.
       if (!(await okToLeaveUnsaved('the new mod'))) return;
-      const game = f.get('game') || S.game;
       toast('Importing stock weapon data. This can take a moment…');
+      const game = f.get('game') || S.game;
       const mod = await post('/mods', {
         name: f.get('name'), game,
         description: f.get('description') || '', fromStock: f.get('fromStock') === 'on',
@@ -9766,17 +10598,25 @@
       if (btn.disabled) return;
       btn.disabled = true;
       try {
-        const plan = await post('/install/plan', { modId: S.session.modId, version: S.session.baseVersion });
+        const activeGame = S.game || 'iw5';
+        const gameLabel = activeGame === 't4' ? 'World at War' : 'MW3';
+        const [plan, allRunning] = await Promise.all([
+          post('/install/plan', { modId: S.session.modId, version: S.session.baseVersion }),
+          runningGames(),
+          botsAvailable() ? refreshBotMod(false) : Promise.resolve(null),
+          api('/games').then((info) => { if (info && info.config) S.config = info.config; }).catch(() => null),
+        ]);
+        const running = runningForGame(allRunning, activeGame);
         S.installAcknowledged = false;
+        S.installPlayerName = '';
+        S.installGameRunning = running.length > 0;
+        $('#btnInstallLaunch').textContent = running.length ? `Close ${gameLabel} to install` : 'Write and launch';
         renderInstallPlan(plan);
         resetInstallRun();
         const ver = (S.session.versions || []).find((x) => x.number === S.session.baseVersion);
         dialogSub('dlgInstall', isFieldUnit()
           ? `${S.session.modName || S.session.modId} · v${S.session.baseVersion}${ver && ver.label ? ` "${ver.label}"` : ''}`
           : `${S.session.modId} · v${S.session.baseVersion}`);
-        const running = await runningGames();
-        $('#btnInstallLaunch').textContent = running.length ? 'Close MW3 to install' : 'Write and launch';
-        $('#btnInstallLaunch').disabled = running.length > 0;
         if (!$('#dlgInstall').open) $('#dlgInstall').showModal();
         if (isAcid()) installFrameButtons();
         $('#dlgInstall').scrollTop = 0;
@@ -9849,7 +10689,7 @@
       $('#btnInstallConfirm').disabled = busy;
       $('#btnInstallLaunch').disabled = busy;
       // The switch is locked armed while the files are written.
-      $$('#dlgInstall .fu-guard-switch').forEach((b) => { b.disabled = busy; });
+      $$('#dlgInstall .fu-guard-switch, #dlgInstall .install-bots-opt input, #dlgInstall .install-name-opt input').forEach((b) => { b.disabled = busy; });
     }
     /** An arming covers one write: once a run is over, Field Unit's guard
      *  switch throws itself back to safe and the other looks' box unticks, so
@@ -9945,6 +10785,39 @@
         const installed = await request;
         try { renderInstallProgress(await poll()); }
         catch (_statusError) { /* Install succeeded; ignore transient status poll error. */ }
+        // Optional one-swoop bot calibration: update the installed bot weapon
+        // table right after the mod writes (while the game is still closed).
+        let botFailedMsg = null;
+        if (S.installIncludeBots && botsAvailable() && S.botMod && S.botMod.canCalibrate) {
+          renderInstallProgress({
+            message: 'Calibrating bots (updating bot weapon config)…',
+            done: 9, total: 10,
+          });
+          try {
+            const botRes = await post('/bots/install', {
+              game: S.game || 'iw5',
+              mode: S.botMode,
+              convergence: botLean(),
+            });
+            if (botRes && botRes.ok) {
+              installed._bots = botRes;
+              renderInstallProgress({
+                message: botRes.stamp ? `Bots calibrated (${botRes.stamp})` : 'Bots calibrated',
+                done: 10, total: 10,
+              });
+              try { await refreshBotMod(false); } catch (_e) { /* best-effort */ }
+            } else {
+              botFailedMsg = (botRes && botRes.message) || 'Bot calibration did not complete';
+            }
+          } catch (botErr) {
+            botFailedMsg = botErr.message || String(botErr);
+          }
+        }
+        if (botFailedMsg) {
+          const msg = `Weapon mod installed, but bot calibration stopped: ${botFailedMsg}`;
+          renderInstallProgress({ message: 'Mod written · bot calibration stopped', done: 10, total: 10, error: msg });
+          toast(msg, 'bad');
+        }
         if (scope || sleeve) {
           const ending = atomFinish('done');
           fuLogFinish('done');
@@ -9954,15 +10827,15 @@
             disarmInstall();
             setTimeout(fuLogTear, 450);
           });
-          installFinished(installed, launching);
-        } else {
+          installFinished(installed, launching && !botFailedMsg);
+        } else if (!botFailedMsg) {
           $('#dlgInstall').close();
         }
         const info = await api('/games');
         S.games = info.games;
         reportChecks();
         paintInstallRoutes();
-        return installed;
+        return botFailedMsg ? null : installed;
       } catch (e) {
         try {
           const status = await poll();
@@ -10009,9 +10882,10 @@
       if (!installed) return;
       // Field Unit's dialog is still open and offers Play instead.
       if ($('#dlgInstall').open) return;
-      toast(installed.method === 'core_patch'
+      const botSuffix = installed._bots ? ' · Bots calibrated' : '';
+      toast((installed.method === 'core_patch'
         ? 'Core patch installed. Start MW3 to load it'
-        : 'Installed. Use Game ▸ Launch, or Write and launch next time', 'good');
+        : 'Installed. Use Game ▸ Launch, or Write and launch next time') + botSuffix, 'good');
     });
 
     // Writes and runs — the whole job in one action.
@@ -10026,14 +10900,39 @@
      *  one. `running` is read before the write, since the write can take long
      *  enough for that to change and the core patch needs the game closed. */
     async function playInstalled(installed, running) {
-      if (running.length) {
+      const activeGame = S.game || 'iw5';
+      const gameLabel = activeGame === 't4' ? 'World at War' : 'MW3';
+      const matching = runningForGame(running, activeGame);
+      const typedName = (S.installPlayerName || '').trim();
+      const launchPayload = typedName ? { game: activeGame, name: typedName } : { game: activeGame };
+      if (activeGame === 't4') {
+        if (matching.length) {
+          toast('World at War is already running and loads mods at startup — close it and launch World at War to load the rebuilt mod.', 'bad');
+          return;
+        }
+        const r = await post('/game/client', launchPayload);
+        if (typedName) {
+          api('/games').then((info) => { if (info && info.config) S.config = info.config; }).catch(() => {});
+        }
+        toast(`${gameLabel} starting (pid ${r.pid}) with mod folder loaded`, 'good');
+        return;
+      }
+      if (matching.length) {
         reportApply(await applyInstalled());
         return;
       }
-      const r = await post('/game/client', {});
-      toast(installed.method === 'core_patch'
-        ? `MW3 starting (pid ${r.pid}) with the rebuilt patch`
-        : `MW3 starting (pid ${r.pid}). The mod is selected at the main menu`, 'good');
+      const r = await post('/game/client', launchPayload);
+      if (typedName) {
+        api('/games').then((info) => { if (info && info.config) S.config = info.config; }).catch(() => {});
+      }
+      const botNote = installed._bots ? ' (bots calibrated)' : '';
+      const plutoNote = r.plutoniumPatch?.reapplied ? ' · re-applied AK-74u / Intervention patch' : '';
+      toast((installed.method === 'core_patch'
+        ? `${gameLabel} starting (pid ${r.pid}) with the rebuilt patch${botNote}`
+        : `${gameLabel} starting (pid ${r.pid}). The mod is selected at the main menu${botNote}`) + plutoNote, 'good');
+      if (r.plutoniumPatch?.state === 'updated_upstream') {
+        toast(r.plutoniumPatch.detail, 'bad');
+      }
       // A cold start takes the better part of a minute to reach the menu, and
       // the mod cannot be selected before then.
       reportApply(await applyInstalled({ waitMs: 180000 }));
@@ -11895,7 +12794,9 @@
     if (name !== 'graphs') {
       Charts.bloom($('#chartBloom')).stop();
       Charts.at($('#chartRecoilBurst')).stopAnim();
+      Charts.at($('#chartRecoilSight')).stopAnim();
     }
+    if (name !== 'range' && S.range) S.range.stop();
     if (name !== 'stats') stopStatsAnimation();
     if (name === 'changes') await renderDiff();
     else if (name === 'bots') await renderBots();
@@ -11935,6 +12836,8 @@
     // Nothing is gained by animating a canvas nobody is looking at.
     Charts.bloom($('#chartBloom')).stop();
     Charts.at($('#chartRecoilBurst')).stopAnim();
+    Charts.at($('#chartRecoilSight')).stopAnim();
+    if (S.range) S.range.stop();
     stopStatsAnimation();
     if (name === 'changes') await renderDiff();
     else await renderBots();
@@ -12000,7 +12903,7 @@
    * the only state that tells a user nothing about what to do next.
    */
   function botsAvailable() {
-    return S.game === 'iw5';
+    return S.game === 'iw5' || S.game === 't4';
   }
 
   //: The mod's own name, so the install steps do not have to be rebuilt when
@@ -12016,7 +12919,8 @@
   /** Ask what bot mod is installed. Cheap: a zip directory read server-side. */
   async function refreshBotMod(checkGame = true) {
     try {
-      S.botMod = await api('/bots/mod?checkGame=' + String(checkGame));
+      const g = encodeURIComponent(S.game || 'iw5');
+      S.botMod = await api('/bots/mod?checkGame=' + String(checkGame) + '&game=' + g);
     } catch (e) {
       console.warn('bot mod state unavailable:', e.message);
       S.botMod = {
@@ -12053,20 +12957,21 @@
   function renderBotModPanel(m) {
     const box = $('#botModPanel');
     if (!box) return;
-    if (!m || m.state === 'source' || (m.canCalibrate && !m.blockedReason)) {
+    if (!m || (!m.needsMenuRebuild && (m.state === 'source' || (m.canCalibrate && !m.blockedReason)))) {
       box.hidden = true;
       box.replaceChildren();
       return;
     }
     box.hidden = false;
-    box.className = 'botmod is-' + m.state;
+    box.className = 'botmod is-' + (m.needsMenuRebuild ? 'stale' : m.state);
     box.replaceChildren();
 
     const head = el('div', 'botmod-head');
     head.append(el('span', 'botmod-dot'));
     head.append(el('strong', '', m.headline || 'Bot mod'));
     box.append(head);
-    if (m.detail) box.append(el('p', 'botmod-detail', m.detail));
+    const detailText = m.needsMenuRebuild ? (m.menuRebuildHint || m.detail) : m.detail;
+    if (detailText) box.append(el('p', 'botmod-detail', detailText));
     // Empty-state details already say why the tools are off. The reason is
     // still kept for disabled-control titles; repeating it in the panel made
     // the install message read like two warnings pasted together.
@@ -13027,9 +13932,46 @@
       : null);
     const updateButtons = () => {
       const acknowledgementMissing = Boolean(ack) && !S.installAcknowledged;
-      $('#btnInstallConfirm').disabled = baseCannotInstall || acknowledgementMissing;
-      $('#btnInstallLaunch').disabled = baseCannotInstall || acknowledgementMissing;
+      const blocked = baseCannotInstall || acknowledgementMissing;
+      $('#btnInstallConfirm').disabled = blocked;
+      $('#btnInstallLaunch').disabled = blocked || S.installGameRunning;
     };
+    // Optional one-swoop bot calibration toggle (shown whenever a calibratable
+    // Bot Warfare pack is installed for this game).
+    if (botsAvailable() && S.botMod && S.botMod.canCalibrate) {
+      const botLabel = el('label', 'install-bots-opt');
+      const botInput = document.createElement('input');
+      botInput.type = 'checkbox';
+      botInput.checked = Boolean(S.installIncludeBots);
+      botInput.addEventListener('change', () => {
+        S.installIncludeBots = botInput.checked;
+        try { localStorage.setItem('codlab.installBots', botInput.checked ? '1' : '0'); } catch (_) {}
+      });
+      const modeName = S.botMode === 'absolute' ? 'absolute' : 'relative';
+      const leanName = botLean();
+      botLabel.append(botInput, el('span', '',
+        `Also calibrate bots — update ${MOD_LABEL} weapon config in one swoop (${modeName}, ${leanName}).`));
+      main.append(botLabel);
+    }
+
+    // When no LAN player name is configured or auto-detected yet, offer a compact
+    // inline box so "Write and launch" does not drop the user in as Unknown Soldier.
+    if (!(S.config && S.config.effectiveName)) {
+      const nameRow = el('label', 'install-name-opt');
+      const nameLbl = el('span', 'install-name-lbl', 'LAN player name');
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.id = 'installPlayerName';
+      nameInput.maxLength = 32;
+      nameInput.placeholder = 'Your Plutonium name (otherwise Unknown Soldier)';
+      nameInput.value = S.installPlayerName || '';
+      nameInput.addEventListener('input', () => {
+        S.installPlayerName = nameInput.value.trim();
+      });
+      nameRow.append(nameLbl, nameInput);
+      main.append(nameRow);
+    }
+
     // The gate. Deliberately the last thing and deliberately not a `notice`
     // among other notices: it is the only element on the page the user has to
     // act on before anything can happen. Keep it visible even while blocked
@@ -13473,7 +14415,7 @@
   async function applyInstalled({ waitMs = 0, onStatus } = {}) {
     const deadline = Date.now() + waitMs;
     for (;;) {
-      const r = await post('/game/apply', {});
+      const r = await post('/game/apply', { game: S.game || 'iw5' });
       if (r.ready || Date.now() >= deadline) return r;
       if (onStatus) onStatus(r.reason);
       await sleep(4000);
@@ -13567,7 +14509,32 @@
    *   refuses to emit the fs_game line for this method; this stops the panel
    *   offering a button whose only remaining effect would be confusion.
    */
-  function delivery(method, hasCommands) {
+  /** Filter Plutonium instances to those matching `gameId` ('iw5' | 't4').
+   *  An empty/unidentified title is treated conservatively as a potential match
+   *  so a starting game is not silently ignored, while an identified MW3 window
+   *  never blocks World at War (and vice versa). */
+  function runningForGame(instances, gameId) {
+    const want = (gameId === 't4') ? 't4' : 'iw5';
+    return (instances || []).filter((inst) => {
+      const g = String((inst && inst.game) || '').toLowerCase();
+      if (!g) return true;
+      return want === 't4' ? g.startsWith('t4') : g.startsWith('iw5');
+    });
+  }
+
+  function delivery(method, hasCommands, gameId) {
+    if (gameId === 't4') {
+      return {
+        method: method || '',
+        label: 'World at War mod folder',
+        how: 'Loads directly at startup via +set fs_game; restart World at War after reinstalling.',
+        applyTitle: '',
+        applyWhat: '',
+        launchLabel: 'Launch World at War (LAN)',
+        launchNote: 'Starts World at War directly with the installed mod folder via +set fs_game.',
+        separateLaunch: false,
+      };
+    }
     if (method === 'core_patch') {
       return {
         method,
@@ -13598,23 +14565,23 @@
 
   /** Where the player name on the command line came from.
    *
-   * Plutonium stores no name of its own anywhere on disk -- it lives behind the
-   * launcher's account token and is passed as `+name` on every launch -- so the
-   * only honest sources are "the user typed it here" and "we read it off a
-   * running game's command line". Never a literal in this file: a default here
-   * would ship one machine's player name to everybody.
+   * Plutonium stores no name of its own in game configs -- the launcher passes
+   * it as `+name` / `-name` on launch -- so Weapon Lab uses a name typed here,
+   * learned from a running game's console, or persisted by Bot Warfare Reborn.
    */
   function nameHint(p) {
     if (p.nameSource === 'typed') {
-      return 'Set here. Clear the box to go back to the launcher’s name'
+      return 'Saved in Weapon Lab. Clear the box to use the detected name'
         + (p.launcherName ? ` (${p.launcherName}).` : '.');
     }
-    if (p.nameSource === 'launcher') {
-      return `From the Plutonium launcher — read off a running game’s `
-        + `command line. Type here to use something else.`;
+    if (p.nameSource === 'bwr') {
+      return 'Auto-detected from Bot Warfare Reborn. Type here to use a different name.';
     }
-    return 'Weapon Lab has not seen your Plutonium name yet. Start MW3 from the '
-      + 'launcher once, or type a name here. Leave this blank to launch without setting one.';
+    if (p.nameSource === 'launcher') {
+      return 'Learned from your running game. Type here to use a different name.';
+    }
+    return 'No player name set yet — without one, LAN launches start as "Unknown Soldier". '
+      + 'Type your Plutonium name here.';
   }
 
   async function renderGamePanel() {
@@ -13631,11 +14598,16 @@
     const stateBox = el('div', 'game-state');
     pane.append(stateBox);
 
+    const activeGame = () => S.game || 'iw5';
+    const gameLabel = () => (activeGame() === 't4' ? 'World at War' : 'MW3');
+
     // -- start the game ---------------------------------------------------
     const launchBox = el('div', 'game-section');
-    launchBox.append(el('h3', '', 'Launch MW3 (LAN)'));
+    launchBox.append(el('h3', '', `Launch ${gameLabel()} (LAN)`));
     launchBox.append(el('p', 'muted',
-      'Starts Plutonium MW3 in LAN mode. With Bot Warfare Reborn installed, Private Match START GAME launches the local bot server automatically.'));
+      activeGame() === 't4'
+        ? 'Starts Plutonium World at War in LAN mode with your installed mod folder (+set fs_game) and +set modStats 0.'
+        : 'Starts Plutonium MW3 in LAN mode. With Bot Warfare Reborn installed, Private Match START GAME launches the local bot server automatically.'));
 
     const fName = input('gameName', '');
     fName.placeholder = 'no name set';
@@ -13645,8 +14617,10 @@
     const fArgs = input('gameArgs', (S.config && S.config.launchArgs) || '');
     fArgs.placeholder = '+set g_console_log_count 20';
     launchBox.append(formRow('Extra arguments', fArgs,
-      'Added to every launch. You can use +set for engine dvars, but fs_game must '
-      + 'be selected after MW3 reaches the main menu.'));
+      activeGame() === 't4'
+        ? 'Added to every launch. You can use +set for engine dvars; World at War loads +set fs_game directly on launch.'
+        : 'Added to every launch. You can use +set for engine dvars, but fs_game must '
+          + 'be selected after MW3 reaches the main menu.'));
 
     const cmdWrap = el('details', 'game-cmd');
     cmdWrap.append(el('summary', '', 'The exact command that runs'));
@@ -13664,9 +14638,9 @@
     launchBox.append(modCmdWrap);
 
     const launchActions = el('div', 'game-actions');
-    const launchBtn = el('button', 'btn btn-accent', 'Launch MW3 (LAN)');
+    const launchBtn = el('button', 'btn btn-accent', `Launch ${gameLabel()} (LAN)`);
     launchBtn.type = 'button';
-    const modBtn = el('button', 'btn btn-accent', 'Launch MW3 (LAN) and load mod');
+    const modBtn = el('button', 'btn btn-accent', `Launch ${gameLabel()} (LAN) and load mod`);
     modBtn.type = 'button';
     launchActions.append(launchBtn, modBtn);
     launchBox.append(launchActions);
@@ -13702,13 +14676,15 @@
 
     // -- state that the two halves share ----------------------------------
     let instances = [];
-    let d = delivery('', false);
+    let d = delivery('', false, activeGame());
 
     const drawInstances = () => {
       runList.innerHTML = '';
       if (!instances.length) {
         runList.append(el('div', 'muted',
-          'MW3 is not running. Start the game to use its console.'));
+          activeGame() === 't4'
+            ? 'World at War is not running.'
+            : 'MW3 is not running. Start the game to use its console.'));
         return;
       }
       for (const i of instances) {
@@ -13747,9 +14723,10 @@
       modBtn.textContent = d.launchLabel;
       modBtn.disabled = !inst;
       modBtn.title = inst ? '' : 'Nothing is installed, so there is no mod to select.';
+      const curGameLabel = gameLabel();
       modCmdWrap.hidden = !d.separateLaunch || !inst;
       launchBtn.classList.toggle('btn-accent', !d.separateLaunch || !inst);
-      launchBtn.textContent = 'Launch MW3 (LAN)';
+      launchBtn.textContent = `Launch ${curGameLabel} (LAN)`;
 
       // The same distinction on the running-game half. With a core patch the
       // only thing left to send is the proficiency settings, so it says that
@@ -13761,7 +14738,8 @@
         applyWhat.textContent = d.applyWhat;
         applyBtn.textContent = d.applyTitle;
       }
-      applyBtn.disabled = !canApply || !instances.length;
+      const matchingInstances = runningForGame(instances, activeGame());
+      applyBtn.disabled = !canApply || !matchingInstances.length;
       // A core patch that also changed no dvar-backed proficiency leaves
       // genuinely nothing to send to a running game. That is a good state, but
       // an empty space does not say so -- and "the button I expected is
@@ -13769,13 +14747,17 @@
       nothingToApply.hidden = !(inst && !canApply);
       if (inst && !canApply) {
         nothingToApply.textContent =
-          d.method === 'core_patch'
-            ? 'Nothing to send. MW3 loads the patch at startup, and this install has no console settings.'
-            : 'Nothing to send to a running game for this install.';
+          activeGame() === 't4'
+            ? 'World at War loads its mod at startup via +set fs_game — no console hot-apply needed. Restart World at War if it is already running.'
+            : d.method === 'core_patch'
+              ? 'Nothing to send. MW3 loads the patch at startup, and this install has no console settings.'
+              : 'Nothing to send to a running game for this install.';
       }
       if (!d.separateLaunch && inst) {
         launchBox.querySelector('p.muted').textContent =
-          'Starts MW3 without the Plutonium launcher. ' + d.launchNote;
+          activeGame() === 't4'
+            ? d.launchNote
+            : 'Starts MW3 without the Plutonium launcher. ' + d.launchNote;
       }
     };
 
@@ -13786,14 +14768,14 @@
     };
     refreshBtn.onclick = guard(refreshInstances);
 
-    const readLaunch = () => ({ name: fName.value.trim(), args: fArgs.value.trim() });
+    const readLaunch = () => ({ game: activeGame(), name: fName.value.trim(), args: fArgs.value.trim() });
     // Only the *first* preview fills the name box. Doing it on every refresh
     // would fight the user for the caret while they typed.
     let nameSeeded = false;
     const refreshLaunchPreview = async () => {
       try {
         const p = await post('/game/client/preview',
-          nameSeeded ? readLaunch() : { args: fArgs.value.trim() });
+          nameSeeded ? readLaunch() : { game: activeGame(), args: fArgs.value.trim() });
         if (!nameSeeded) {
           fName.value = (S.config && S.config.effectiveName) || p.launcherName || '';
           nameSeeded = true;
@@ -13801,7 +14783,7 @@
         launchPreview.textContent = formatCommand(p.cwd, p.exe, p.args);
         const apply = p.applyCommands || [];
         modCommands.textContent = apply.join(String.fromCharCode(10));
-        d = delivery(p.installedMethod, apply.length > 0);
+        d = delivery(p.installedMethod, apply.length > 0, activeGame());
         const hint = nameRow.querySelector('.form-hint');
         if (hint) hint.textContent = nameHint(p);
         else nameRow.append(el('div', 'muted form-hint', nameHint(p)));
@@ -13819,9 +14801,20 @@
       launchBtn.disabled = true;
       try {
         const r = await post('/game/client', readLaunch());
-        toast(d.separateLaunch
-          ? `MW3 starting (pid ${r.pid}), stock with no mod selected`
-          : `MW3 starting (pid ${r.pid}) with the rebuilt patch`, 'good');
+        api('/games').then((info) => { if (info && info.config) S.config = info.config; }).catch(() => {});
+        const g = S.games.find((x) => x.id === activeGame());
+        const hasInst = Boolean(g && g.installed);
+        const plutoNote = r.plutoniumPatch?.reapplied ? ' · re-applied AK-74u / Intervention patch' : '';
+        toast((activeGame() === 't4'
+          ? (hasInst
+              ? `${gameLabel()} starting (pid ${r.pid}) with mod folder loaded`
+              : `${gameLabel()} starting (pid ${r.pid}), stock with no mod installed`)
+          : d.separateLaunch
+            ? `${gameLabel()} starting (pid ${r.pid}), stock with no mod selected`
+            : `${gameLabel()} starting (pid ${r.pid}) with the rebuilt patch`) + plutoNote, 'good');
+        if (r.plutoniumPatch?.state === 'updated_upstream') {
+          toast(r.plutoniumPatch.detail, 'bad');
+        }
         setTimeout(() => {
           if ($('#dlgGame') && $('#dlgGame').open) refreshInstances().catch(() => {});
         }, 6000);
@@ -13834,10 +14827,11 @@
     modBtn.onclick = guard(async () => {
       modBtn.disabled = true;
       launchStatus.hidden = false;
-      launchStatus.textContent = 'Starting MW3…';
+      launchStatus.textContent = `Starting ${gameLabel()}…`;
       try {
         const r = await post('/game/client', readLaunch());
-        toast(`MW3 starting (pid ${r.pid})`, 'good');
+        api('/games').then((info) => { if (info && info.config) S.config = info.config; }).catch(() => {});
+        toast(`${gameLabel()} starting (pid ${r.pid})`, 'good');
         await refreshInstances();
         // The mod can only be selected once the game reaches the main menu, so
         // wait it out rather than reporting a success nobody verified.
@@ -14490,7 +15484,8 @@
   }
 
   function dressGame(host) {
-    const band = acidBand($('#dlgGame'), '[ Run ]', 'Side D', 'Game', ['Modern Warfare 3', 'on Plutonium'], false);
+    const g = (S.games || []).find((x) => x.id === S.game);
+    const band = acidBand($('#dlgGame'), '[ Run ]', 'Side D', 'Game', [g ? g.display : 'Modern Warfare 3', 'on Plutonium'], false);
     if (!band) return;
     // The two tabs are the band's second line.
     const tabs = host.querySelector('.dlg-tabs');
@@ -14558,6 +15553,24 @@
           show.onclick = guard(() => reveal(inst.backupDir));
           bk.append(show);
           strip.append(bk);
+        }
+        const pp = inst.plutoniumPatch;
+        if (pp && pp.state && pp.state !== 'ok') {
+          const warn = el('div', 'settings-backup');
+          warn.append(el('span', 'check-dot warn'));
+          warn.append(el('span', '', pp.detail || 'plutonium_common_mp.ff needs attention.'));
+          if (pp.state === 'reverted') {
+            const reapply = el('button', 'btn btn-primary btn-sm', 'Re-apply AK-74u / Intervention patch');
+            reapply.type = 'button';
+            reapply.onclick = guard(async () => {
+              const res = await post('/install/reapply-plutonium', { game: g.id });
+              toast(res.plutoniumPatch?.detail || 'Re-applied plutonium_common_mp.ff', 'good');
+              await renderSettings();
+              reportChecks();
+            });
+            warn.append(reapply);
+          }
+          strip.append(warn);
         }
         const un = el('button', 'btn btn-danger btn-sm',
           `Uninstall ${inst.modName || inst.modId} from ${g.display}`);

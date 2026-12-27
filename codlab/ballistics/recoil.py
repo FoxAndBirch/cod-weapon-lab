@@ -40,6 +40,13 @@ RETURN_DAMPING = 0.06
 KICK_CLAMP_DEG = 10.0
 #: Used when a weapon has no variant definition; never hit in practice.
 FALLBACK_CENTER_SPEED = 2400.0
+#: Gun-kick integrator constants (``iw5mp.exe`` @ ``0x43a3d0`` / ``0x43a260``,
+#: matching ``CoDWaWmp.exe`` @ ``0x426140`` / ``0x426000``).
+GUN_KICK_SUBSTEP_S = 0.005
+GUN_KICK_SETTLE_ANGLE = 0.25
+GUN_KICK_SETTLE_SPEED = 1.0
+#: Valid recoil channels for analysis and burst simulation.
+RECOIL_CHANNELS = ("view", "gun", "combined")
 
 
 @dataclass(slots=True)
@@ -54,11 +61,21 @@ class RecoilModel:
     ads_yaw: tuple[float, float]
     hip_center: float
     ads_center: float
-    # gun kick, cosmetic only -- reported, not simulated into the pattern
+    # gun kick, visual weapon-model recoil (spring-damper in BG_CalculateWeaponMovement_Recoil)
     hip_gun_pitch: tuple[float, float] = (0.0, 0.0)
     hip_gun_yaw: tuple[float, float] = (0.0, 0.0)
     ads_gun_pitch: tuple[float, float] = (0.0, 0.0)
     ads_gun_yaw: tuple[float, float] = (0.0, 0.0)
+    hip_gun_accel: float = 0.0
+    hip_gun_speed_max: float = 0.0
+    hip_gun_speed_decay: float = 0.0
+    hip_gun_static_decay: float = 0.0
+    ads_gun_accel: float = 0.0
+    ads_gun_speed_max: float = 0.0
+    ads_gun_speed_decay: float = 0.0
+    ads_gun_static_decay: float = 0.0
+    gun_max_pitch: float = 10.0
+    gun_max_yaw: float = 10.0
     # The first N shots of a magazine kick at a reduced percentage, as
     # ``(bullets, percent)``. The weapon files call these ``*GunKickReducedKick*``
     # and the name is only half true -- see :meth:`reduced`.
@@ -102,6 +119,16 @@ class RecoilModel:
             hip_gun_yaw=pair("hipGunKickYawMin", "hipGunKickYawMax"),
             ads_gun_pitch=pair("adsGunKickPitchMin", "adsGunKickPitchMax"),
             ads_gun_yaw=pair("adsGunKickYawMin", "adsGunKickYawMax"),
+            hip_gun_accel=num("hipGunKickAccel", 0.0),
+            hip_gun_speed_max=num("hipGunKickSpeedMax", 0.0),
+            hip_gun_speed_decay=num("hipGunKickSpeedDecay", 0.0),
+            hip_gun_static_decay=num("hipGunKickStaticDecay", 0.0),
+            ads_gun_accel=num("adsGunKickAccel", 0.0),
+            ads_gun_speed_max=num("adsGunKickSpeedMax", 0.0),
+            ads_gun_speed_decay=num("adsGunKickSpeedDecay", 0.0),
+            ads_gun_static_decay=num("adsGunKickStaticDecay", 0.0),
+            gun_max_pitch=num("gunMaxPitch", 10.0),
+            gun_max_yaw=num("gunMaxYaw", 10.0),
             hip_reduced=(int(num("hipGunKickReducedKickBullets", 0)),
                          num("hipGunKickReducedKickPercent", 100.0)),
             ads_reduced=(int(num("adsGunKickReducedKickBullets", 0)),
@@ -115,6 +142,32 @@ class RecoilModel:
         if ads:
             return self.ads_pitch, self.ads_yaw, self.ads_center
         return self.hip_pitch, self.hip_yaw, self.hip_center
+
+    def gun_params(
+        self, ads: bool
+    ) -> tuple[tuple[float, float], tuple[float, float], float, float, float, float, float, float]:
+        """Gun-kick impulse bounds, spring-damper constants, and angular clamps."""
+        if ads:
+            return (
+                self.ads_gun_pitch,
+                self.ads_gun_yaw,
+                self.ads_gun_accel,
+                self.ads_gun_speed_max,
+                self.ads_gun_speed_decay,
+                self.ads_gun_static_decay,
+                self.gun_max_pitch,
+                self.gun_max_yaw,
+            )
+        return (
+            self.hip_gun_pitch,
+            self.hip_gun_yaw,
+            self.hip_gun_accel,
+            self.hip_gun_speed_max,
+            self.hip_gun_speed_decay,
+            self.hip_gun_static_decay,
+            self.gun_max_pitch,
+            self.gun_max_yaw,
+        )
 
     def reduced(self, ads: bool) -> tuple[int, float]:
         """The magazine's opening rounds: how many, and at what percentage.
@@ -227,6 +280,155 @@ class _ViewKick:
         """
         return (-self.angles[1], -self.angles[0])
 
+    @property
+    def roll_deg(self) -> float:
+        """Camera roll angle in degrees."""
+        return self.angles[2]
+
+
+class _GunKick:
+    """One player's gun-kick (visual weapon-model recoil) state.
+
+    Transcribed instruction-for-instruction from ``iw5mp.exe``:
+    ``BG_WeaponFireRecoil`` @ ``0x438680`` (which *adds* the gun-kick impulse
+    into ``cg +0x6fdb4`` without negating pitch), and
+    ``BG_CalculateWeaponMovement_Recoil`` @ ``0x43a3d0`` + ``0x43a260``
+    (matching ``CoDWaWmp.exe`` @ ``0x426140`` + ``0x426000``).
+    """
+
+    __slots__ = ("angles", "speed", "accel", "speed_max", "speed_decay",
+                 "static_decay", "max_pitch", "max_yaw")
+
+    def __init__(
+        self,
+        accel: float,
+        speed_max: float,
+        speed_decay: float,
+        static_decay: float,
+        max_pitch: float,
+        max_yaw: float,
+    ) -> None:
+        self.angles = [0.0, 0.0]   # engine pitch (+down), yaw (+left) -- degrees
+        self.speed = [0.0, 0.0]    # degrees per second
+        self.accel = accel
+        self.speed_max = abs(speed_max)
+        self.speed_decay = speed_decay
+        self.static_decay = static_decay
+        self.max_pitch = abs(max_pitch)
+        self.max_yaw = abs(max_yaw)
+
+    def fire(self, pitch: float, yaw: float, scale: float) -> None:
+        """Add one shot's gun-kick velocity impulse.
+
+        Unlike view kick (which replaces velocity), gun kick accumulates across
+        rapid shots and keeps the raw sign: negative ``gunKickPitch`` kicks the
+        muzzle upward, positive dips it downward against the camera climb.
+        """
+        self.speed[0] += pitch * scale
+        self.speed[1] += yaw * scale
+
+    def _step_axis(self, axis: int, dt: float, max_angle: float) -> bool:
+        a = self.angles[axis]
+        v = self.speed[axis]
+        if abs(a) < GUN_KICK_SETTLE_ANGLE and abs(v) < GUN_KICK_SETTLE_SPEED:
+            self.angles[axis] = 0.0
+            self.speed[axis] = 0.0
+            return True
+        a += dt * v
+        if a > max_angle:
+            a = max_angle
+            if v > 0.0:
+                v = 0.0
+        elif a < -max_angle:
+            a = -max_angle
+            if v < 0.0:
+                v = 0.0
+        if a > 0.0:
+            v -= self.accel * dt
+        elif a < 0.0:
+            v += self.accel * dt
+        v -= self.speed_decay * v * dt
+        if v > 0.0:
+            v -= self.static_decay * dt
+            if v < 0.0:
+                v = 0.0
+        else:
+            v += self.static_decay * dt
+            if v > 0.0:
+                v = 0.0
+        if v > self.speed_max:
+            v = self.speed_max
+        elif v < -self.speed_max:
+            v = -self.speed_max
+        self.angles[axis] = a
+        self.speed[axis] = v
+        return False
+
+    def advance(self, seconds: float) -> None:
+        rem = seconds
+        while rem > 1e-9:
+            dt = rem if rem <= GUN_KICK_SUBSTEP_S else GUN_KICK_SUBSTEP_S
+            rem -= dt
+            s0 = self._step_axis(0, dt, self.max_pitch)
+            s1 = self._step_axis(1, dt, self.max_yaw)
+            if s0 and s1:
+                break
+
+    def advance_peak(self, seconds: float) -> tuple[float, float]:
+        """Advance across ``seconds`` and return the signed peak ``(right, up)``
+        deflection reached during the interval.
+
+        Many rifles snap their gun-kick spring back near zero before the next
+        round fires, so sampling only at shot departure misses the mid-cycle
+        visual jolt the player actually sees.
+        """
+        best_x, best_y = self.aim_offset
+        rem = seconds
+        while rem > 1e-9:
+            dt = rem if rem <= GUN_KICK_SUBSTEP_S else GUN_KICK_SUBSTEP_S
+            rem -= dt
+            s0 = self._step_axis(0, dt, self.max_pitch)
+            s1 = self._step_axis(1, dt, self.max_yaw)
+            gx, gy = self.aim_offset
+            if abs(gx) > abs(best_x):
+                best_x = gx
+            if abs(gy) > abs(best_y):
+                best_y = gy
+            if s0 and s1:
+                break
+        return (best_x, best_y)
+
+    @property
+    def is_settled(self) -> bool:
+        return (
+            self.angles[0] == 0.0
+            and self.angles[1] == 0.0
+            and self.speed[0] == 0.0
+            and self.speed[1] == 0.0
+        )
+
+    @property
+    def aim_offset(self) -> tuple[float, float]:
+        """``(right, up)`` in degrees, matching :attr:`_ViewKick.aim_offset`."""
+        return (-self.angles[1], -self.angles[0])
+
+
+def _norm_channel(channel: str | None) -> str:
+    c = (channel or "view").strip().lower()
+    return c if c in RECOIL_CHANNELS else "view"
+
+
+def _pick_offset(
+    view: _ViewKick, gun: _GunKick, channel: str
+) -> tuple[float, float]:
+    if channel == "gun":
+        return gun.aim_offset
+    if channel == "combined":
+        vx, vy = view.aim_offset
+        gx, gy = gun.aim_offset
+        return (vx + gx, vy + gy)
+    return view.aim_offset
+
 
 def simulate(
     model: RecoilModel,
@@ -234,13 +436,15 @@ def simulate(
     shots: int = 30,
     ads: bool = False,
     seed: int = 0,
+    channel: str = "view",
 ) -> list[tuple[float, float]]:
     """One trigger-hold. Returns ``(right, up)`` degrees at each shot."""
-    return _hold(model, shots, ads, random.Random(seed))[1]
+    return _hold(model, shots, ads, random.Random(seed), channel=channel)[1]
 
 
 def _hold(model: RecoilModel, shots: int, ads: bool, rng: random.Random,
-          *, tail: bool = True) -> tuple[_ViewKick, list[tuple[float, float]]]:
+          *, tail: bool = True, channel: str = "view"
+          ) -> tuple[_ViewKick, list[tuple[float, float]]]:
     """The trigger-hold loop itself, handing back the view-kick state as well.
 
     Split out of :func:`simulate` so :func:`release_seconds` can keep
@@ -249,26 +453,130 @@ def _hold(model: RecoilModel, shots: int, ads: bool, rng: random.Random,
     False stops on the frame the last round leaves instead of advancing past its
     gap, which is the moment a released trigger starts recovering.
     """
+    ch = _norm_channel(channel)
     (p_min, p_max), (y_min, y_max), center = model.params(ads)
+    (gp_min, gp_max), (gy_min, gy_max), g_acc, g_smax, g_sdec, g_stdec, g_mp, g_my = model.gun_params(ads)
     state = _ViewKick(center)
+    gun = _GunKick(g_acc, g_smax, g_sdec, g_stdec, g_mp, g_my)
     out: list[tuple[float, float]] = []
 
     reduced_bullets, reduced_percent = model.reduced(ads)
 
     for i in range(shots):
         scale = reduced_percent * 0.01 if i < reduced_bullets else 1.0
-        # Draw order matters only for reproducibility, but match the engine:
-        # view pitch, view yaw, then the two gun-kick draws we do not simulate.
+        # Draw order matches BG_WeaponFireRecoil: view pitch, view yaw, then
+        # gun pitch, gun yaw.
         r1, r2 = rng.random(), rng.random()
-        rng.random(), rng.random()
+        r3, r4 = rng.random(), rng.random()
         state.fire(p_min + r1 * (p_max - p_min),
                    y_min + r2 * (y_max - y_min), scale)
-        # The shot leaves the barrel on the frame the kick is applied, so sample
-        # the aim point before advancing time.
-        out.append(state.aim_offset)
-        if tail or i < shots - 1:
-            state.advance(model.gap_after(i))
+        gun.fire(gp_min + r3 * (gp_max - gp_min),
+                 gy_min + r4 * (gy_max - gy_min), scale)
+        gap = model.gap_after(i)
+        if ch == "gun":
+            # Visual gun kick peaks ~20-40 ms after each shot and often settles
+            # before the next round fires; capture the signed peak of this shot.
+            out.append(gun.advance_peak(gap))
+            if tail or i < shots - 1:
+                state.advance(gap)
+        else:
+            # The shot leaves the barrel on the frame the kick is applied, so
+            # sample the aim state before advancing time.
+            out.append(_pick_offset(state, gun, ch))
+            if tail or i < shots - 1:
+                state.advance(gap)
+                if ch != "view":
+                    gun.advance(gap)
     return state, out
+
+
+def _simulate_both_trace(
+    model: RecoilModel,
+    *,
+    shots: int,
+    ads: bool,
+    rng: random.Random,
+    tail_seconds: float = 0.75,
+    max_samples: int = 420,
+) -> tuple[list[tuple[float, float, float, float, float]], list[list[float]], float, float]:
+    """Run one burst integrating view kick and gun kick together.
+
+    Returns ``(per_shot, trace, fire_duration_s, total_duration_s)`` where:
+    - ``per_shot[i]`` is ``(t, view_right, view_up, gun_right, gun_up)`` at shot ``i``;
+    - ``trace`` is a continuous list of ``[t, vx, vy, vr, gx, gy]`` covering the
+      burst and post-burst recovery tail for smooth real-time playback.
+    """
+    (p_min, p_max), (y_min, y_max), center = model.params(ads)
+    (gp_min, gp_max), (gy_min, gy_max), g_acc, g_smax, g_sdec, g_stdec, g_mp, g_my = model.gun_params(ads)
+    view = _ViewKick(center)
+    gun = _GunKick(g_acc, g_smax, g_sdec, g_stdec, g_mp, g_my)
+    reduced_bullets, reduced_percent = model.reduced(ads)
+
+    fire_dur = sum(model.gap_after(i) for i in range(max(0, shots - 1)))
+    est_total = fire_dur + tail_seconds
+    sample_dt = max(0.010, est_total / max(60, max_samples))
+
+    per_shot: list[tuple[float, float, float, float, float, float, float]] = []
+    trace: list[list[float]] = []
+
+    def emit(t_now: float) -> None:
+        vx, vy = view.aim_offset
+        gx, gy = gun.aim_offset
+        trace.append([
+            round(t_now, 4),
+            round(vx, 3),
+            round(vy, 3),
+            round(view.roll_deg, 3),
+            round(gx, 3),
+            round(gy, 3),
+        ])
+
+    t = 0.0
+    for i in range(shots):
+        scale = reduced_percent * 0.01 if i < reduced_bullets else 1.0
+        r1, r2 = rng.random(), rng.random()
+        r3, r4 = rng.random(), rng.random()
+        view.fire(p_min + r1 * (p_max - p_min),
+                  y_min + r2 * (y_max - y_min), scale)
+        gun.fire(gp_min + r3 * (gp_max - gp_min),
+                 gy_min + r4 * (gy_max - gy_min), scale)
+        vx, vy = view.aim_offset
+        gx, gy = gun.aim_offset
+        t_shot = t
+        emit(t)
+
+        # Advance across the gap in sample_dt increments so fast between-shot
+        # gun-kick oscillation is captured smoothly, while tracking the signed
+        # peak gun-kick excursion for this shot's cycle.
+        shot_gap = model.gap_after(i)
+        seg = shot_gap if i < shots - 1 else max(shot_gap, tail_seconds)
+        best_gx, best_gy = gx, gy
+        elapsed = 0.0
+        while elapsed < seg - 1e-9:
+            step = min(sample_dt, seg - elapsed)
+            view.advance(step)
+            pgx, pgy = gun.advance_peak(step)
+            if elapsed < shot_gap + 1e-9:
+                if abs(pgx) > abs(best_gx):
+                    best_gx = pgx
+                if abs(pgy) > abs(best_gy):
+                    best_gy = pgy
+            elapsed += step
+            t += step
+            # Avoid duplicating the next shot's exact timestamp
+            if i < shots - 1 and elapsed >= seg - 1e-9:
+                break
+            emit(t)
+            if i == shots - 1:
+                v_settled = (
+                    view.angles[0] == 0.0 and view.angles[1] == 0.0
+                    and view.speed[0] == 0.0 and view.speed[1] == 0.0
+                )
+                if v_settled and gun.is_settled and elapsed >= max(shot_gap, 0.15):
+                    break
+        per_shot.append((t_shot, vx, vy, gx, gy, best_gx, best_gy))
+
+    return per_shot, trace, fire_dur, t
 
 
 def release_seconds(
@@ -323,63 +631,46 @@ def one_burst(
     spread: SpreadModel | None = None,
     stance: str = "stand",
     pellets: int = 1,
+    channel: str = "view",
 ) -> dict[str, Any]:
-    """A single trigger pull: where each round went, and when it left.
-
-    :func:`analyse` answers "where do the shots go on average", which is the
-    right question for tuning a weapon but not one a player ever experiences.
-    This answers the other one -- "where did *that* burst go" -- and the answer
-    is different every time, which is exactly the point: a gun with a tight
-    average and a wide cloud does not feel like a gun with a tight both.
-
-    A round flies along the view *plus* its kick -- ``CL_FinishMove``
-    (``iw5mp.exe`` @ ``0x48a150``) builds the usercmd angles from the player's
-    view angles, ``kickAngles`` and the ADS view error, nothing else -- and is
-    then thrown off that line by its own draw inside the spread cone
-    (:func:`~.spread.deflect`). With ``spread`` given, ``yaw``/``pitch`` are
-    that impact, ``aimYaw``/``aimPitch`` the kicked aim alone and ``cone`` the
-    half-angle the round was drawn from; without it, the impact is the aim.
-
-    **Many rounds sit at exactly zero yaw, and the engine does that.** The yaw
-    impulse is drawn fresh each shot and *assigned*, travel back toward centre
-    runs at 6% of speed, and crossing zero stops the axis dead
-    (``CG_UpdateViewKick`` @ ``0x4722f0``, transcribed in :class:`_ViewKick`).
-    A small kick is out and back before the next round leaves, and a kick
-    against the current offset can only drain it to zero. Pitch escapes this
-    because its range is usually all one sign. The view does swing sideways
-    between those rounds; the rounds just do not leave while it is out.
-
-    The cone uses the hip scale as it stood *before* this round's own add:
-    ``FireWeapon`` reads a copy of it (``gclient +0x3630``) that only
-    ``0x4f9b80`` writes, outside the think that fires the round. That copy can
-    be up to one server frame old, so a real round's cone can be a little wider
-    than this -- decay it has not had yet. Not modelled: that lag, the
-    client's frame rate quantising the fire interval, stance other than
-    ``stance``, and movement.
-
-    A pellet gun fires ``pellets`` independent draws per trigger pull, so one
-    point per round would misdraw it; its points stay on the aim line and
-    ``cone`` says how wide the pellets go.
-
-    ``seed`` of None means a genuinely different burst on every call. The
-    spread draws come from their own stream, so a seed deals the same kick
-    pattern with or without them -- and :func:`simulate`, which the bot
-    calibration reads, is untouched.
+    """A single trigger pull: where each round went, when it left, and the
+    continuous view-kick + gun-kick trace for live sight and 3D model playback.
     """
+    ch = _norm_channel(channel)
     used = random.randrange(1 << 30) if seed is None else int(seed)
-    pts = simulate(model, shots=shots, ads=ads, seed=used)
+    per_shot, trace, fire_dur, total_dur = _simulate_both_trace(
+        model, shots=shots, ads=ads, rng=random.Random(used)
+    )
     srng = random.Random(f"{used}:spread")
     scale = 0.0                  # standing still before the trigger is pulled
     out: list[dict[str, Any]] = []
-    t = 0.0
-    for i, (x, y) in enumerate(pts):
+    for i, (t, vx, vy, gx, gy, pgx, pgy) in enumerate(per_shot):
         cone = spread.fire_cone(scale, ads, stance) if spread is not None else 0.0
         dx, dy = deflect(srng, cone) if pellets <= 1 else (0.0, 0.0)
-        # simulate() samples the aim point before advancing time, so this shot
-        # goes off at the time accumulated by the ones before it.
-        out.append({"shot": i + 1, "yaw": round(x + dx, 4), "pitch": round(y + dy, 4),
-                    "aimYaw": round(x, 4), "aimPitch": round(y, 4),
-                    "cone": round(cone, 4), "t": round(t, 4)})
+        if ch == "gun":
+            # Peak visual jolt during this shot's cycle (matches analyse(channel="gun")).
+            ix, iy = pgx, pgy
+        elif ch == "combined":
+            ix, iy = vx + gx + dx, vy + gy + dy
+        else:
+            ix, iy = vx + dx, vy + dy
+        out.append({
+            "shot": i + 1,
+            "yaw": round(ix, 4),
+            "pitch": round(iy, 4),
+            "aimYaw": round(vx, 4),
+            "aimPitch": round(vy, 4),
+            "gunYaw": round(gx, 4),
+            "gunPitch": round(gy, 4),
+            "gunPeakYaw": round(pgx, 4),
+            "gunPeakPitch": round(pgy, 4),
+            "combYaw": round(vx + gx, 4),
+            "combPitch": round(vy + gy, 4),
+            "spreadYaw": round(dx, 4),
+            "spreadPitch": round(dy, 4),
+            "cone": round(cone, 4),
+            "t": round(t, 4),
+        })
         gap = model.gap_after(i)
         if spread is not None:
             # The add lands after this round has gone, so it reaches only the
@@ -387,10 +678,24 @@ def one_burst(
             if not ads:
                 scale = min(1.0, scale + spread.fire_add)
             scale = max(0.0, scale - spread.decay(stance) * gap)
-        t += gap
-    return {"seed": used, "points": out, "durationMs": round(t * 1000, 1),
-            "rpm": round(60.0 / model.cycle_time, 1) if model.cycle_time > 0 else 0.0,
-            "pellets": max(1, pellets)}
+    # Duration of the full burst interval (including the final shot's cycle gap,
+    # matching the previous behaviour of one_burst).
+    full_burst_s = sum(model.gap_after(i) for i in range(shots))
+    peak_gun_up = max((abs(row[5]) for row in trace), default=0.0)
+    peak_gun_yaw = max((abs(row[4]) for row in trace), default=0.0)
+    return {
+        "seed": used,
+        "channel": ch,
+        "points": out,
+        "trace": trace,
+        "durationMs": round(full_burst_s * 1000, 1),
+        "fireDurationMs": round(fire_dur * 1000, 1),
+        "traceDurationMs": round(total_dur * 1000, 1),
+        "rpm": round(60.0 / model.cycle_time, 1) if model.cycle_time > 0 else 0.0,
+        "pellets": max(1, pellets),
+        "peakGunPitchDeg": round(peak_gun_up, 3),
+        "peakGunYawDeg": round(peak_gun_yaw, 3),
+    }
 
 
 def analyse(
@@ -402,8 +707,9 @@ def analyse(
     seed: int = 1,
     containment: float = 0.9,
     cloud_cap: int = 1500,
+    channel: str = "view",
 ) -> dict[str, Any]:
-    """Run many trigger-holds and summarise where the shots land.
+    """Run many trigger-holds and summarise where the shots (or visual sights) land.
 
     Three different things get plotted from this and they answer different
     questions. The *mean* trajectory is the recoil pattern -- where the gun
@@ -412,7 +718,9 @@ def analyse(
     *envelope* contains ``containment`` of all shots; a plain convex hull would
     be decided by a single worst outlier and would say almost nothing.
     """
-    runs = [simulate(model, shots=shots, ads=ads, seed=seed + i) for i in range(max(1, samples))]
+    ch = _norm_channel(channel)
+    runs = [simulate(model, shots=shots, ads=ads, seed=seed + i, channel=ch)
+            for i in range(max(1, samples))]
 
     per_shot: list[list[tuple[float, float]]] = [[] for _ in range(shots)]
     for run in runs:
@@ -444,7 +752,10 @@ def analyse(
     step = max(1, len(all_points) // cloud_cap)
     cloud = [{"x": round(x, 3), "y": round(y, 3)} for x, y in all_points[::step]]
 
+    (gp, gy, g_acc, g_smax, g_sdec, g_stdec, g_mp, g_my) = model.gun_params(ads)
+
     return {
+        "channel": ch,
         "shots": trajectory,
         "mean": trajectory,
         "cloud": cloud,
@@ -454,8 +765,10 @@ def analyse(
         "band": spread_band,
         "containment": containment,
         "summary": {
+            "channel": ch,
             "totalClimbDeg": round(mean[-1][1], 3) if mean else 0.0,
             "maxClimbDeg": round(max((m[1] for m in mean), default=0.0), 3),
+            "minClimbDeg": round(min((m[1] for m in mean), default=0.0), 3),
             "horizontalRangeDeg": round(
                 max((d["y"] for d in drift), default=0.0), 3),
             # Shot 1 always lands dead on -- the kick from a shot only displaces
@@ -465,8 +778,14 @@ def analyse(
             "centerSpeed": model.ads_center if ads else model.hip_center,
             "pitchRange": list(model.ads_pitch if ads else model.hip_pitch),
             "yawRange": list(model.ads_yaw if ads else model.hip_yaw),
-            "gunKickPitch": list(model.ads_gun_pitch if ads else model.hip_gun_pitch),
-            "gunKickYaw": list(model.ads_gun_yaw if ads else model.hip_gun_yaw),
+            "gunKickPitch": list(gp),
+            "gunKickYaw": list(gy),
+            "gunKickAccel": g_acc,
+            "gunKickSpeedMax": g_smax,
+            "gunKickSpeedDecay": g_sdec,
+            "gunKickStaticDecay": g_stdec,
+            "gunMaxPitch": g_mp,
+            "gunMaxYaw": g_my,
             "reducedBullets": model.reduced(ads)[0],
             "reducedPercent": model.reduced(ads)[1],
         },

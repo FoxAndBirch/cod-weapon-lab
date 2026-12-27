@@ -45,7 +45,9 @@ match OAT's own dump exactly.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import struct
 from pathlib import Path
 from typing import Any, Iterator, Mapping
@@ -550,3 +552,308 @@ def as_weaponfile(stats: Mapping[str, Any]) -> str:
     for k, v in stats.items():
         wf.values[k] = format_value(v)
     return wf.dumps()
+
+
+# -- Plutonium zone drift detection & auto-reapply ----------------------------
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _is_plutonium_v2000_fastfile(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(12)
+    except OSError:
+        return False
+    return (
+        len(head) >= 12
+        and head[:8] == b"IWffu100"
+        and struct.unpack_from("<I", head, 8)[0] == 2000
+    )
+
+
+def _lookup_path_key(mapping: Mapping[str, Any], target: str) -> Any:
+    if target in mapping:
+        return mapping[target]
+    low = target.casefold()
+    for k, v in mapping.items():
+        if str(k).casefold() == low:
+            return v
+    try:
+        resolved = str(Path(target).resolve()).casefold()
+    except OSError:
+        return None
+    for k, v in mapping.items():
+        try:
+            if str(Path(k).resolve()).casefold() == resolved:
+                return v
+        except OSError:
+            continue
+    return None
+
+
+def _load_receipt_entry(storage: Path) -> tuple[dict[str, Any] | None, Path | None]:
+    """Read ``storage/iw5/.weaponlab-installed.json`` and its workspace's ledger."""
+    receipt = storage / ".weaponlab-installed.json"
+    if not receipt.is_file():
+        return None, None
+    try:
+        raw = json.loads(receipt.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(raw, Mapping):
+        return None, None
+    if raw.get("game") != "iw5" or raw.get("method") != "core_patch":
+        return None, None
+    ws_raw = raw.get("workspace")
+    ws = Path(ws_raw) if isinstance(ws_raw, str) and ws_raw else None
+    merged = dict(raw)
+    if ws is not None:
+        ledger = ws / "installed.json"
+        try:
+            entries = json.loads(ledger.read_text("utf-8")).get("entries", [])
+        except (OSError, json.JSONDecodeError, AttributeError):
+            entries = []
+        for item in entries:
+            if (isinstance(item, Mapping)
+                    and item.get("game") == "iw5"
+                    and item.get("method") == "core_patch"):
+                if (raw.get("modId") is None or item.get("modId") == raw.get("modId")) and (
+                    raw.get("version") is None or item.get("version") == raw.get("version")
+                ):
+                    merged = {**merged, **dict(item)}
+                    break
+    return merged, ws
+
+
+def resolve_plutonium_patch_spec(
+    *,
+    entry: Mapping[str, Any] | None = None,
+    workspace: Path | None = None,
+    storage: Path | None = None,
+) -> dict[str, Any] | None:
+    """Resolve target, backup, and patched copy for an installed Core Patch's ``plutonium_common_mp.ff``.
+
+    Supports both explicit ``patchedFiles`` metadata written on install and
+    legacy Core Patch records that wrote ``plutonium_common_mp.ff`` and still
+    hold the built copy in ``<workspace>/cache/iw5/build-core-patch/``.
+    Returns ``None`` when the install does not patch ``plutonium_common_mp.ff``.
+    """
+    ws = workspace
+    if entry is None:
+        if storage is None:
+            return None
+        entry, receipt_ws = _load_receipt_entry(storage)
+        if ws is None:
+            ws = receipt_ws
+    if not isinstance(entry, Mapping):
+        return None
+    if entry.get("game", "iw5") != "iw5" or entry.get("method") != "core_patch":
+        return None
+
+    backups = entry.get("backups") or {}
+    if not isinstance(backups, Mapping):
+        backups = {}
+
+    patched_files = entry.get("patchedFiles") or {}
+    if isinstance(patched_files, Mapping):
+        for target_str, info in patched_files.items():
+            if Path(target_str).name.lower() != "plutonium_common_mp.ff":
+                continue
+            if not isinstance(info, Mapping):
+                continue
+            src_str = info.get("source")
+            bk_str = info.get("backup") or _lookup_path_key(backups, target_str)
+            return {
+                "target": Path(target_str),
+                "source": Path(src_str) if src_str else None,
+                "backup": Path(bk_str) if bk_str else None,
+                "expected_sha256": str(info.get("sha256") or ""),
+                "backup_sha256": str(info.get("backupSha256") or ""),
+                "mod_id": entry.get("modId"),
+                "version": entry.get("version"),
+            }
+
+    # Legacy Core Patch installs recorded plutonium_common_mp.ff in written/backups
+    # without patchedFiles; fall back to the workspace's build-core-patch copy.
+    written = entry.get("written") or []
+    target_str = next(
+        (str(w) for w in written if Path(str(w)).name.lower() == "plutonium_common_mp.ff"),
+        None,
+    )
+    if target_str is None:
+        return None
+    bk_str = _lookup_path_key(backups, target_str)
+    if ws is None and isinstance(entry.get("workspace"), str) and entry.get("workspace"):
+        ws = Path(entry["workspace"])
+    source = (ws / "cache" / "iw5" / "build-core-patch" / "plutonium_common_mp.ff") if ws else None
+    return {
+        "target": Path(target_str),
+        "source": source,
+        "backup": Path(bk_str) if bk_str else None,
+        "expected_sha256": "",
+        "backup_sha256": "",
+        "mod_id": entry.get("modId"),
+        "version": entry.get("version"),
+    }
+
+
+def inspect_plutonium_patch(
+    *,
+    entry: Mapping[str, Any] | None = None,
+    workspace: Path | None = None,
+    storage: Path | None = None,
+) -> dict[str, Any] | None:
+    """Read-only drift check for an installed Core Patch's ``plutonium_common_mp.ff``.
+
+    Possible ``state`` values:
+    - ``"ok"``: live file matches the installed patched copy.
+    - ``"reverted"``: live file matches the stock backup (Plutonium launcher reset it).
+    - ``"updated_upstream"``: live file matches neither patch nor stock backup.
+    - ``"missing_source"``: cached patched file is missing/corrupt/stock.
+    - ``"missing_target"``: live ``plutonium_common_mp.ff`` is missing.
+    """
+    spec = resolve_plutonium_patch_spec(entry=entry, workspace=workspace, storage=storage)
+    if spec is None:
+        return None
+    target: Path = spec["target"]
+    source: Path | None = spec["source"]
+    backup: Path | None = spec["backup"]
+    expected_sha: str = spec["expected_sha256"]
+    recorded_bk_sha: str = spec["backup_sha256"]
+
+    base = {
+        "target": str(target),
+        "source": str(source) if source else None,
+        "backup": str(backup) if backup else None,
+        "reapplied": False,
+    }
+    if source is None or not source.is_file() or not _is_plutonium_v2000_fastfile(source):
+        return {
+            **base,
+            "state": "missing_source",
+            "detail": (
+                "Saved patched plutonium_common_mp.ff is missing; "
+                "re-install your mod in Weapon Lab."
+            ),
+        }
+    source_sha = _sha256_file(source)
+    if expected_sha and source_sha != expected_sha:
+        return {
+            **base,
+            "state": "missing_source",
+            "sha256": expected_sha,
+            "detail": (
+                "Saved patched plutonium_common_mp.ff no longer matches its recorded hash; "
+                "re-install your mod in Weapon Lab."
+            ),
+        }
+
+    backup_sha = recorded_bk_sha
+    if not backup_sha and backup is not None and backup.is_file():
+        backup_sha = _sha256_file(backup)
+    if backup_sha and source_sha == backup_sha:
+        return {
+            **base,
+            "state": "missing_source",
+            "detail": (
+                "Cached plutonium_common_mp.ff matches stock; "
+                "re-install your mod in Weapon Lab."
+            ),
+        }
+
+    if not target.is_file():
+        return {
+            **base,
+            "state": "missing_target",
+            "sha256": source_sha,
+            "detail": f"{target} is missing.",
+        }
+
+    live_sha = _sha256_file(target)
+    if live_sha == source_sha:
+        return {
+            **base,
+            "state": "ok",
+            "sha256": source_sha,
+            "liveSha256": live_sha,
+            "backupSha256": backup_sha or None,
+            "detail": "plutonium_common_mp.ff matches the installed Weapon Lab patch.",
+        }
+    if backup_sha and live_sha == backup_sha:
+        return {
+            **base,
+            "state": "reverted",
+            "sha256": source_sha,
+            "liveSha256": live_sha,
+            "backupSha256": backup_sha,
+            "detail": (
+                "Plutonium's launcher reverted plutonium_common_mp.ff back to stock "
+                "(AK-74u / Intervention edits are currently inactive)."
+            ),
+        }
+    return {
+        **base,
+        "state": "updated_upstream",
+        "sha256": source_sha,
+        "liveSha256": live_sha,
+        "backupSha256": backup_sha or None,
+        "detail": (
+            "plutonium_common_mp.ff does not match your patch or the backed-up stock copy "
+            "(Plutonium may have shipped an update). Re-install your mod in Weapon Lab "
+            "to patch the new file safely."
+        ),
+    }
+
+
+def ensure_plutonium_patch(
+    *,
+    entry: Mapping[str, Any] | None = None,
+    workspace: Path | None = None,
+    storage: Path | None = None,
+) -> dict[str, Any] | None:
+    """Re-apply the saved patched ``plutonium_common_mp.ff`` if Plutonium reverted it to stock.
+
+    Callers MUST verify no IW5 / Plutonium process is running before calling this.
+    Only overwrites the live file when its hash matches the exact stock backup
+    we patched (never overwrites a newer upstream Plutonium update).
+    """
+    status = inspect_plutonium_patch(entry=entry, workspace=workspace, storage=storage)
+    if status is None or status["state"] != "reverted":
+        return status
+
+    target = Path(status["target"])
+    source = Path(status["source"])
+    expected_sha = str(status["sha256"])
+    temp = target.with_name(target.name + ".weaponlab.tmp")
+    try:
+        if temp.exists():
+            temp.unlink()
+        shutil.copy2(source, temp)
+        if _sha256_file(temp) != expected_sha:
+            raise ZoneError(f"Staged hash mismatch while re-applying {target.name}")
+        temp.replace(target)
+        if _sha256_file(target) != expected_sha:
+            raise ZoneError(f"Installed hash mismatch after re-applying {target.name}")
+    finally:
+        if temp.exists():
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+    return {
+        **status,
+        "state": "ok",
+        "liveSha256": expected_sha,
+        "reapplied": True,
+        "detail": (
+            "Re-applied Weapon Lab's plutonium_common_mp.ff patch "
+            "(Plutonium's launcher had reverted it to stock)."
+        ),
+    }

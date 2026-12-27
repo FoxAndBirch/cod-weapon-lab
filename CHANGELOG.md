@@ -4,6 +4,20 @@ All notable player-facing changes to **CoD Weapon Lab** for Call of Duty: Modern
 
 ---
 
+## v1.1.0: Interactive 3D Shooting Range, True-Engine Recoil Preview & Plutonium Patch Guard
+
+### Interactive 3D Shooting Range
+- **New Range Tab:** Fire any edited MW3 weapon live inside an interactive 3D shooting range right inside Weapon Lab—switch between **Hip** and **ADS** aim, choose target distances, test full-auto / burst / semi-auto fire, and compare modified recoil, spread, damage drop-off, and TTK directly against stock without launching the game.
+- **Engine-Accurate Visual Recoil & Gun-Kick Preview:** Added a 5 ms spring-damper simulation (`recoil.py`) modeling both **gun-kick** and **view-kick** alongside real-time recoil charts and live 3D weapon animation in the viewer and shooting range.
+- **ADS Fire-Animation Picker & Field Search:** Preview and swap IW5 ADS fire animations directly from extracted zone data (`zonepeek.py`), with faster field search and weapon art extraction across the workbench and Acid / Field Unit themes.
+
+### Plutonium Reliability & Workspace Fixes
+- **Plutonium `plutonium_common_mp.ff` Auto-Reapply Guard:** Detects when a Plutonium launcher update overwrites a patched `plutonium_common_mp.ff` (Core Patch mode) and safely re-applies your active patch on top of the updated base file with SHA-256 verification instead of silently reverting AK-74u / Intervention edits.
+- **Player-Name Fallback & Freshness Fixes:** Fixed Plutonium player-name resolution and LAN launch/profile freshness edge cases so custom player names and stats load reliably.
+- **Shared Installed Workspace & Launcher Cleanup:** Defaults to the shared installed workspace cleanly when run from source or `Weapon-Lab.bat` (renamed from `Weapon Lab.bat`), with cleaner startup and theme styling across Acid and Field Unit.
+
+---
+
 ## v1.0.4: New Mod Creation Hotfix
 
 ### Bug Fixes

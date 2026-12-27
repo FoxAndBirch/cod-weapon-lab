@@ -301,15 +301,21 @@ class ApplyResult:
     backups: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     manual_steps: list[str | ManualStep] = field(default_factory=list)
+    # target path -> {"source", "sha256", "backup", "backupSha256"} for files
+    # that an external launcher updater may revert and LAN launchers can restore.
+    patched_files: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def as_json(self) -> dict[str, Any]:
-        return {
+        out = {
             "method": self.method,
             "written": self.written,
             "backups": self.backups,
             "warnings": self.warnings,
             "manualSteps": manual_steps_json(self.manual_steps),
         }
+        if self.patched_files:
+            out["patchedFiles"] = self.patched_files
+        return out
 
 
 @dataclass(slots=True)
@@ -415,6 +421,10 @@ class GameAdapter(ABC):
         returns its weapon proficiencies.
         """
         return {}
+
+    def botcal_module(self) -> Any:
+        """Return this game's bot calibration module, or ``None`` if unsupported."""
+        return None
 
     @abstractmethod
     def source_files(self) -> Sequence[Path]:

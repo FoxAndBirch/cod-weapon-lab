@@ -621,6 +621,33 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 [data-theme="acid"] .content[data-pane="graphs"] #tabs { display: none; }
 [data-theme="acid"] .content[data-pane="graphs"] .graph-bar { background: rgba(11,11,12,0.8); }
 [data-theme="acid"] .content[data-pane="graphs"] .chart-controls { background: rgba(11,11,12,0.6); }
+[data-theme="acid"] .content[data-pane="range"] { grid-template-rows: auto auto auto minmax(0, 1fr); }
+[data-theme="acid"] .content[data-pane="range"] > #acHero { display: none; }
+[data-theme="acid"] .content[data-pane="range"] > #acRail { display: none; }
+[data-theme="acid"] .content[data-pane="range"] > .content-head { grid-row: 1; position: relative; z-index: 2; padding-top: 12px; }
+[data-theme="acid"] .content[data-pane="range"] > #attachbar { grid-row: 2; position: relative; z-index: 2; }
+[data-theme="acid"] .content[data-pane="range"] > #profbar { grid-row: 3; position: relative; z-index: 2; }
+[data-theme="acid"] .content[data-pane="range"] > .panes { grid-row: 4; z-index: 1; }
+[data-theme="acid"] .content[data-pane="range"] .pane-range.is-active { padding: 0 0 6px; overflow: hidden; }
+[data-theme="acid"] .content[data-pane="range"] .range-bar {
+  background: var(--ac-bone); border: 2px solid var(--ac-ink); color: var(--ac-ink);
+}
+[data-theme="acid"] .content[data-pane="range"] .range-bar .btn {
+  color: var(--ac-ink); background: transparent; border: 1.5px solid rgba(11,11,12,0.35);
+  font-weight: 700;
+}
+[data-theme="acid"] .content[data-pane="range"] .range-bar .btn:hover {
+  background: rgba(11,11,12,0.1); border-color: var(--ac-ink); color: var(--ac-ink);
+}
+[data-theme="acid"] .content[data-pane="range"] .range-bar .btn.is-on {
+  background: var(--ac-ink); border-color: var(--ac-ink); color: var(--ac-lime);
+}
+[data-theme="acid"] .content[data-pane="range"] .range-bar .range-sens { color: var(--ac-ink); font-weight: 600; }
+[data-theme="acid"] .content[data-pane="range"] .range-bar .range-sens .val { color: var(--ac-ink); font-weight: 700; }
+[data-theme="acid"] .content[data-pane="range"] .range-bar .range-sens input[type="range"]::-webkit-slider-runnable-track {
+  background: rgba(11,11,12,0.28); height: 4px;
+}
+[data-theme="acid"] .content[data-pane="range"] .range-bar .range-help { color: rgba(11,11,12,0.72); font-weight: 500; }
 [data-theme="acid"] #tabs .tab[data-tab="graphs"] { display: none; }
 /* The button that turns the sheet into the charts, and back. */
 [data-theme="acid"] .ac-graphs {
@@ -650,7 +677,16 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 }
 [data-theme="acid"] .tab:hover { color: var(--ac-lime); }
 [data-theme="acid"] .tab.is-active { background: var(--ac-bone); color: var(--ac-ink); border-color: var(--ac-bone); }
-/* All fields: lettered like the tabs it sits against. */
+/* Field search + All fields: lettered like the tabs they sit against. */
+[data-theme="acid"] .field-search { margin-bottom: 4px; }
+[data-theme="acid"] .field-search .search {
+  width: 195px; padding: 3px 8px; font-size: 11px; font-weight: 600;
+  background: var(--ac-night); color: var(--ac-paper);
+  border: 1.5px solid rgba(236,234,227,0.45);
+}
+[data-theme="acid"] .field-search .search::placeholder { color: var(--ac-grey); font-weight: 400; }
+[data-theme="acid"] .field-search .search:focus { border-color: var(--ac-lime); outline: none; }
+[data-theme="acid"] .field-search-note { color: var(--ac-grey); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 [data-theme="acid"] .fields-toggle {
   margin-bottom: 6px; color: var(--ac-paper);
   font-weight: 700; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
@@ -882,6 +918,18 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 }
 [data-theme="acid"] .ac-hero .model-msg-main { font-family: var(--ac-display); font-size: 30px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ac-lime); }
 [data-theme="acid"] .ac-hero .model-msg-sub { font-size: 11px; color: var(--ac-grey); }
+[data-theme="acid"] .ac-hero-fire {
+  position: absolute; left: 22px; bottom: 20px; z-index: 6;
+  padding: 5px 10px; border: 1.5px solid var(--ac-lime); border-radius: 2px;
+  background: rgba(11, 11, 12, 0.85); color: var(--ac-lime);
+  font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+  cursor: pointer; transition: background 0.12s, color 0.12s;
+}
+[data-theme="acid"] .ac-hero-fire:hover { background: var(--ac-lime); color: var(--ac-ink); }
+[data-theme="acid"] .ac-hero-fire.is-on {
+  background: var(--ac-red, #FF3B1F); border-color: var(--ac-red, #FF3B1F); color: #FAF9F4;
+}
+[data-theme="acid"] .ac-hero:has(.model-msg:not([hidden])) .ac-hero-fire { display: none; }
 
 /* A callout's menu: what fits the slot, a tick box each, the count of
    deltas each carries in red. Fixed to the window, so the drawing's edge
@@ -1099,8 +1147,28 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 [data-theme="acid"] input.stat-input.is-delta { box-shadow: inset 0 -3px 0 var(--ac-red); }
 [data-theme="acid"] input.stat-input::-webkit-inner-spin-button { display: none; }
 /* Words rather than numbers: the value takes the whole line under the name. */
-[data-theme="acid"] .stat-row:has(> input.stat-input[type=text]) { grid-template-areas: "label label" "input input" "origin origin"; }
-[data-theme="acid"] .stat-row:has(> input.stat-input[type=text]) > div:not([class]) { display: none; }
+[data-theme="acid"] .stat-row:not(.is-fire-anim):has(> input.stat-input[type=text]) { grid-template-areas: "label label" "input input" "origin origin"; }
+[data-theme="acid"] .stat-row:not(.is-fire-anim):has(> input.stat-input[type=text]) > div:not([class]) { display: none; }
+[data-theme="acid"] .stat-row.is-fire-anim {
+  grid-template-columns: minmax(190px, 1fr) minmax(240px, 1.35fr);
+  grid-template-areas: "label label" "input slot" "origin origin";
+  align-items: center; row-gap: 4px;
+}
+[data-theme="acid"] .stat-row.is-fire-anim > div:not([class]) { display: block; }
+[data-theme="acid"] .stat-row.is-fire-anim .fire-anim-select {
+  background: var(--ac-paper); color: var(--ac-ink);
+  border: 1.5px solid var(--ac-ink); border-radius: 0;
+  font-family: var(--mono); font-size: 11.5px; font-weight: 700;
+  padding: 4px 24px 4px 6px;
+}
+[data-theme="acid"] .stat-row.is-fire-anim .fire-anim-reinstate {
+  border: 1.5px solid var(--ac-ink); border-radius: 0;
+  background: var(--ac-lime); color: var(--ac-ink);
+  font-weight: 700; font-size: 11px; text-transform: uppercase;
+}
+[data-theme="acid"] .stat-row.is-fire-anim .fire-anim-reinstate:disabled {
+  background: transparent; color: #55544F; border-color: rgba(11,11,12,0.35); opacity: 1;
+}
 [data-theme="acid"] input.stat-input[type=text] { max-width: none; font-family: var(--mono); font-weight: 700; font-size: 13px; text-align: left; padding: 2px 4px; box-shadow: inset 0 -1.5px 0 var(--ac-ink); }
 [data-theme="acid"] .stat-units { color: #55544F; font-size: 10px; }
 [data-theme="acid"] .stat-origin { grid-area: origin; justify-content: flex-start; }
@@ -1786,6 +1854,8 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 [data-theme="acid"] #dlgInstall #installPlan > .plan-section { order: 4; grid-column: 1; }
 [data-theme="acid"] #dlgInstall .plan-tape { order: 5; grid-column: 1; }
 [data-theme="acid"] #dlgInstall > #installRun { order: 5; grid-column: 1; }
+[data-theme="acid"] #dlgInstall .install-bots-opt,
+[data-theme="acid"] #dlgInstall .install-name-opt,
 [data-theme="acid"] #dlgInstall .install-acknowledgement { order: 6; grid-column: 1; }
 [data-theme="acid"] #dlgInstall > menu { order: 7; grid-column: 1; }
 [data-theme="acid"] #dlgInstall #installPlan > .ac-install-side { order: 8; grid-column: 2; grid-row: span 6; align-self: start; }
@@ -1908,16 +1978,25 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 [data-theme="acid"] #dlgInstall .install-run progress::-moz-progress-bar { background: var(--ac-soot); }
 [data-theme="acid"] #dlgInstall .install-run-error { background: var(--ac-soot); color: var(--ac-signal); border: none; font-weight: 700; }
 /* The gate: a big box with a cross. */
+[data-theme="acid"] #dlgInstall .install-bots-opt,
+[data-theme="acid"] #dlgInstall .install-name-opt,
 [data-theme="acid"] #dlgInstall .install-acknowledgement {
   display: flex; gap: 12px; align-items: flex-start; padding: 0; background: none; border: none; color: var(--ac-soot);
   font-size: 12px; line-height: 1.45; text-transform: uppercase; cursor: pointer;
 }
+[data-theme="acid"] #dlgInstall .install-name-opt { align-items: center; cursor: default; }
+[data-theme="acid"] #dlgInstall .install-name-opt input {
+  text-transform: none; background: var(--ac-paper); color: var(--ac-soot); border: 2px solid var(--ac-soot); border-radius: 0;
+}
+[data-theme="acid"] #dlgInstall .install-bots-opt input[type=checkbox],
 [data-theme="acid"] #dlgInstall .install-acknowledgement input[type=checkbox] {
   width: 22px; height: 22px; margin: 0; border: 2.5px solid var(--ac-soot); color: var(--ac-soot);
 }
+[data-theme="acid"] #dlgInstall .install-bots-opt input[type=checkbox]:checked::before,
 [data-theme="acid"] #dlgInstall .install-acknowledgement input[type=checkbox]:checked::before { color: var(--ac-signal); font-size: 15px; }
 [data-theme="acid"] #dlgInstall > menu { display: flex; justify-content: flex-start; gap: 10px; margin: 0; padding: 0; flex-wrap: wrap; }
-[data-theme="acid"] #dlgInstall > menu .btn { height: 44px; padding: 0 22px; font-size: 13px; letter-spacing: 0.08em; border-width: 2px; }
+[data-theme="acid"] #dlgInstall > menu .btn { height: 44px; padding: 0 22px; font-size: 13px; letter-spacing: 0.08em; border-width: 2px; color: var(--ac-soot); border-color: var(--ac-soot); background: transparent; }
+[data-theme="acid"] #dlgInstall > menu .btn:hover:not(:disabled) { background: rgba(20,20,20,0.12); color: var(--ac-soot); }
 [data-theme="acid"] #dlgInstall > menu .btn-accent:not(:disabled), [data-theme="acid"] #dlgInstall #btnInstallConfirm:not(:disabled) {
   background: var(--ac-soot); color: var(--ac-signal); border-color: var(--ac-soot); box-shadow: 4px 4px 0 var(--ac-sky);
 }

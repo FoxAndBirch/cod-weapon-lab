@@ -409,7 +409,7 @@ void main() {
         if (!this.ok || !this.visible || document.hidden) { this.pace.drop(this._paced); return; }
         // Park continuous sway when unfocused (after phosphor warm-up / active transitions).
         const warming = this.mode === 'scope' ? (this.warmFrames || 0) < 15 : (this.warmFrames || 0) < 2;
-        if (!document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag) {
+        if (!document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag && !this.fire) {
           this.pace.drop(this._paced);
           return;
         }
@@ -440,7 +440,8 @@ void main() {
       this.quad = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-      this.parts = [];          // [{name, token, lines, count, tris, nrms, triCount, mount, gain}]
+      this.parts = [];          // [{name, token, tag, lines, count, tris, nrms, triCount, groups, mount, gain}]
+      this.hasOptic = false;    // whether an optic/scope is mounted (toggles tag_sight_on / tag_sight_off)
       this.focus = null;        // scope: the mount token traced bright, null for all
       this.twin = false;        // akimbo: the gun drawn twice, the second behind the first
       this.twinT = 0;           // how far out the second has slid, 0 to 1
@@ -454,6 +455,8 @@ void main() {
       this.swayT = 0;           // the sway's clock, which stands still through a switch
       this.sw = null;           // scope: a weapon switch under way (beginSwitch)
       this.pr = null;           // halftone: a weapon switch under way, printed (_printBegin)
+      this.fire = null;         // live 3D recoil burst playback (setFire / stopFire)
+      this.fireGlow = 1;        // scope: momentary beam boost on shot impulse
       this.modelGain = 1;       // the model's beam, dimmed and flashed by a switch
       this.last = 0;
       this.visible = true;
@@ -528,7 +531,7 @@ void main() {
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         return b;
       };
-      const part = { tris: buf(tri), triCount: idx.length, lines: buf(line), count: E * 6, nrms: null };
+      const part = { tris: buf(tri), triCount: idx.length, lines: buf(line), count: E * 6, nrms: null, groups: mesh.groups || null };
       if (this.mode === 'halftone') part.nrms = buf(this._smoothNormals(pos, idx));
       return part;
     }
@@ -583,6 +586,7 @@ void main() {
       if (!this.ok) return;
       for (const p of this.parts) this._drop(p);
       this.parts = [];
+      this.hasOptic = false;
       this.model = null;
       if (this.sw) {
         // Mid-switch: the next gun is sampled on the next frame and formed; with
@@ -623,11 +627,12 @@ void main() {
       for (const m of list || []) {
         const t = this.model.tags[m.tag];
         if (!t || !m.mesh) continue;
-        keep.push(Object.assign(this._upload(m.mesh), { name: m.mesh.name, token: m.token || null, mount: M4.fromMount(t), gain: 1 }));
+        keep.push(Object.assign(this._upload(m.mesh), { name: m.mesh.name, token: m.token || null, tag: m.tag || null, mount: M4.fromMount(t), gain: 1 }));
         const mb = this._box(m.mesh.bounds, t, this.model.B);
         for (let r = 0; r < 3; r++) { box[0][r] = Math.min(box[0][r], mb[0][r]); box[1][r] = Math.max(box[1][r], mb[1][r]); }
       }
       this.parts = keep;
+      this.hasOptic = keep.slice(1).some((p) => OPTIC_TAGS.has(p.tag));
       // A mount arrives at its own brightness; only the gun fades.
       const focused = this._focused();
       for (const p of keep.slice(1)) p.gain = this._gainFor(p, focused);
@@ -676,6 +681,84 @@ void main() {
     setFocus(token) {
       this.focus = token || null;
       this._kick();
+    }
+
+    /** Drive the 3D weapon model with a live simulated recoil burst trace.
+     *  `spec`: { trace: [[t, vx, vy, vr, gx, gy], ...], shots: [t0, ...],
+     *            cycle: seconds, channel?: 'combined'|'gun'|'view',
+     *            loop?: boolean, resume?: boolean } */
+    setFire(spec) {
+      if (!this.ok) return;
+      if (!spec || !spec.trace || !spec.trace.length) {
+        this.stopFire();
+        return;
+      }
+      const prevClock = (this.fire && spec.resume) ? this.fire.clock : 0;
+      const cycle = Math.max(0.25, spec.cycle || spec.trace[spec.trace.length - 1][0] + 0.4);
+      this.fire = {
+        trace: spec.trace,
+        shots: spec.shots || [],
+        cycle,
+        clock: prevClock % cycle,
+        channel: spec.channel || 'combined',
+        loop: spec.loop !== false,
+      };
+      this.settleFrames = 0;
+      this._kick();
+    }
+
+    stopFire() {
+      this.fire = null;
+      this.fireGlow = 1;
+      this._kick();
+    }
+
+    _sampleFire(dt) {
+      const f = this.fire;
+      if (!f || !f.trace || !f.trace.length) {
+        this.fireGlow = 1;
+        return null;
+      }
+      f.clock += dt;
+      if (f.clock >= f.cycle) {
+        if (f.loop) f.clock = f.clock % f.cycle;
+        else { this.fire = null; this.fireGlow = 1; return null; }
+      }
+      const t = f.clock;
+      const tr = f.trace;
+      let vx = 0, vy = 0, vr = 0, gx = 0, gy = 0;
+      if (t <= tr[0][0]) {
+        [, vx, vy, vr, gx, gy] = tr[0];
+      } else if (t >= tr[tr.length - 1][0]) {
+        [, vx, vy, vr, gx, gy] = tr[tr.length - 1];
+      } else {
+        let lo = 0, hi = tr.length - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (tr[mid][0] <= t) lo = mid; else hi = mid;
+        }
+        const a = tr[lo], b = tr[hi];
+        const u = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+        vx = a[1] + (b[1] - a[1]) * u;
+        vy = a[2] + (b[2] - a[2]) * u;
+        vr = a[3] + (b[3] - a[3]) * u;
+        gx = a[4] + (b[4] - a[4]) * u;
+        gy = a[5] + (b[5] - a[5]) * u;
+      }
+      // Per-shot crisp backward kick & muzzle flash impulse (decays over ~55 ms)
+      let impulse = 0;
+      for (const st of f.shots) {
+        const age = t - st;
+        if (age >= 0 && age < 0.08) {
+          impulse = Math.max(impulse, Math.exp(-age / 0.022));
+        }
+      }
+      const ch = f.channel;
+      const up = ch === 'view' ? vy : ch === 'gun' ? gy : (vy + gy);
+      const right = ch === 'view' ? vx : ch === 'gun' ? gx : (vx + gx);
+      const roll = ch === 'gun' ? gx * 0.4 : vr;
+      this.fireGlow = 1 + 0.48 * impulse;
+      return { up, right, roll, impulse };
     }
 
     _focused() {
@@ -993,7 +1076,9 @@ void main() {
         gl.uniformMatrix4fv(this.depth.u.uModel, false, m);
         gl.bindBuffer(gl.ARRAY_BUFFER, p.tris);
         gl.vertexAttribPointer(this.depth.a.aPos, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLES, 0, p.triCount);
+        for (const [first, count] of meshRanges(p, 'tris', !p.mount && this.hasOptic)) {
+          gl.drawArrays(gl.TRIANGLES, first, count);
+        }
       }
       gl.disableVertexAttribArray(this.depth.a.aPos);
       gl.colorMask(true, true, true, true);
@@ -1021,11 +1106,13 @@ void main() {
       for (const [fn, gain] of passes) {
         gl.depthFunc(fn);
         for (const [p, m, k] of draws) {
-          gl.uniform1f(L.u.uGain, gain * p.gain * k * this.modelGain);
+          gl.uniform1f(L.u.uGain, gain * p.gain * k * this.modelGain * (this.fireGlow || 1));
           gl.uniformMatrix4fv(L.u.uModel, false, m);
           gl.bindBuffer(gl.ARRAY_BUFFER, p.lines);
           for (const [n, size, off] of attrs) gl.vertexAttribPointer(L.a[n], size, gl.FLOAT, false, F, off);
-          gl.drawArrays(gl.TRIANGLES, 0, p.count);
+          for (const [first, count] of meshRanges(p, 'edges', !p.mount && this.hasOptic)) {
+            gl.drawArrays(gl.TRIANGLES, first, count);
+          }
         }
       }
       for (const [n] of attrs) gl.disableVertexAttribArray(L.a[n]);
@@ -1054,10 +1141,11 @@ void main() {
         this.off.yaw -= this.off.yaw * k;
         this.off.pitch -= this.off.pitch * k;
       }
-      const sway = this.still ? 0 : 1;
+      const sway = (this.still || this.fire) ? 0 : 1;
       const yaw = rad(9 * Math.sin(t * 2 * Math.PI / 9) * sway + this.off.yaw);
       const roll = rad(6 * Math.sin(t * 2 * Math.PI / 13 + 1) * sway + this.off.pitch);
       const pitch = rad(2 * Math.sin(t * 2 * Math.PI / 11 + 2) * sway);
+      const fireSample = this._sampleFire(dt);
 
       // Each part's brightness, eased, so a change of layer fades in and out.
       const focused = this._focused(), kg = 1 - Math.exp(-dt * 7);
@@ -1087,16 +1175,29 @@ void main() {
         const radius = 0.6 * Math.hypot(m.size[0], m.size[1], m.size[2]);
         const proj = M4.perspective(fov, aspect, Math.max(0.05, dist - radius), dist + radius);
         const vp = M4.mul(proj, M4.trans(0, 0, -dist));
-        // After the basis X runs along the barrel, Y is up and Z faces us:
-        // yaw about Y, the muzzle's dip about Z, roll about the barrel.
+        // After the basis X runs along the barrel (muzzle toward -X), Y is up
+        // and Z faces us: yaw about Y, the muzzle's lift about Z, roll about X.
         const turn = M4.mul(M4.rotY(yaw), M4.mul(M4.rotZ(pitch), M4.rotX(roll)));
-        const model = M4.mul(turn, M4.mul(M4.trans(-m.centre[0], -m.centre[1], -m.centre[2]), m.basis));
+        let recoilM = null;
+        if (fireSample) {
+          // Pivot recoil around the rear grip/stock (+X) so the muzzle kicks
+          // up (-rotZ) and right (-rotY) while sliding back (+X) into the stock.
+          const px = 0.32 * m.size[0], py = -0.10 * m.size[1];
+          const kickBack = 0.042 * m.size[0] * fireSample.impulse;
+          const rk = M4.mul(
+            M4.rotY(-rad(fireSample.right)),
+            M4.mul(M4.rotZ(-rad(fireSample.up)), M4.rotX(rad(fireSample.roll)))
+          );
+          recoilM = M4.mul(M4.trans(px + kickBack, py, 0), M4.mul(rk, M4.trans(-px, -py, 0)));
+        }
+        const localTurn = recoilM ? M4.mul(turn, recoilM) : turn;
+        const model = M4.mul(localTurn, M4.mul(M4.trans(-m.centre[0], -m.centre[1], -m.centre[2]), m.basis));
         const draws = this.parts.map((p) => [p, p.mount ? M4.mul(model, p.mount) : model, 1]);
         if (this.twinT > 0) {
           // Akimbo's second gun: the same parts again, set back in the view
           // basis before the sway, so the pair turns as one.
           const o = this._twinOff(this.twinT);
-          const far = M4.mul(turn, M4.mul(M4.trans(o[0] - m.centre[0], o[1] - m.centre[1], o[2] - m.centre[2]), m.basis));
+          const far = M4.mul(localTurn, M4.mul(M4.trans(o[0] - m.centre[0], o[1] - m.centre[1], o[2] - m.centre[2]), m.basis));
           const k = 1 + ((this.mode === 'scope' ? TWIN.gain : TWIN.dim) - 1) * this.twinT;
           for (const p of this.parts) draws.push([p, p.mount ? M4.mul(far, p.mount) : far, k]);
         }
@@ -1113,12 +1214,12 @@ void main() {
       // to fade, but an empty scope has nothing to redraw after that.
       this.warmFrames = (this.warmFrames || 0) + 1;
       const warming = this.mode === 'scope' ? this.warmFrames < 15 : this.warmFrames < 2;
-      const unfocusedPark = !document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag;
+      const unfocusedPark = !document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag && !this.fire;
       const empty = !this.model && !this.sw && !this.pr;
       this.emptySince = empty ? (this.emptySince || now) : 0;
       const emptySettled = empty && now - this.emptySince >= 500;
       const easing = this.view && this.target && Math.abs(this.view.size[0] - this.target.size[0]) > 0.01;
-      const settled = this.still && !this.drag && !easing && !fading && !this.measure
+      const settled = this.still && !this.drag && !this.fire && !easing && !fading && !this.measure
         && Math.abs(this.off.yaw) + Math.abs(this.off.pitch) < 0.01;
       this.settleFrames = emptySettled ? 90 : settled ? (this.settleFrames || 0) + 1 : 0;
       if (this.visible && !document.hidden && !unfocusedPark && this.settleFrames < 90) this._next();
@@ -1440,7 +1541,9 @@ void main() {
           gl.vertexAttribPointer(S.a.aPos, 3, gl.FLOAT, false, 0, 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, p.nrms);
           gl.vertexAttribPointer(S.a.aNrm, 3, gl.FLOAT, false, 0, 0);
-          gl.drawArrays(gl.TRIANGLES, 0, p.triCount);
+          for (const [first, count] of meshRanges(p, 'tris', !p.mount && this.hasOptic)) {
+            gl.drawArrays(gl.TRIANGLES, first, count);
+          }
         }
         gl.disableVertexAttribArray(S.a.aPos);
         gl.disableVertexAttribArray(S.a.aNrm);
@@ -1586,7 +1689,607 @@ void main() {
     }
   }
 
+  /* ── GunSight3D: real first-person down-the-sights WebGL overlay ──────────
+     A single shared offscreen WebGL renderer that draws the extracted weapon
+     model (and its mounted attachments) from behind the receiver looking down
+     the barrel along +X, then hands its canvas to SightSimChart to composite
+     directly over the soldier and bullet holes. One WebGL context serves every
+     Sight Preview card and split-screen comparison pane across all themes. */
+
+  const SIGHT_FILL_FS = `
+precision mediump float;
+varying vec3 vN; varying vec3 vW;
+uniform vec3 uCam; uniform vec3 uBg; uniform vec3 uInk; uniform float uAlpha;
+void main() {
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uCam - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 L = normalize(vec3(-0.35, 0.85, 0.4));
+  float wrap = max(0.0, (dot(n, L) + 0.35) / 1.35);
+  float rim = pow(1.0 - max(0.0, dot(n, v)), 2.0);
+  vec3 col = mix(uBg, uInk, 0.06 + 0.14 * wrap + 0.18 * rim);
+  gl_FragColor = vec4(col * uAlpha, uAlpha);
+}`;
+
+  const SIGHT_EDGE_FS = `
+precision mediump float;
+varying float vSide; varying float vSil;
+uniform vec3 uInk; uniform float uGain; uniform float uHot;
+void main() {
+  float a = exp(-vSide * vSide * 3.4) * uGain * (0.72 + 0.28 * vSil);
+  vec3 hot = vec3(0.95, 1.0, 0.88);
+  vec3 col = mix(uInk, hot, uHot * exp(-vSide * vSide * 9.0));
+  gl_FragColor = vec4(col * a, a);
+}`;
+
+  const OPTIC_TAGS = new Set([
+    'tag_red_dot', 'tag_eotech', 'tag_acog_2', 'tag_thermal_scope',
+    'tag_hamr_hybrid', 'tag_cheytac_scope',
+  ]);
+
+  // Vertex ranges to draw for a mesh whose triangles/edges are partitioned into
+  // [body, tag_sight_on, tag_sight_off+tag_rail]. Bare irons draw body + sight_on;
+  // mounting an optic hides tag_sight_on (carry handles / raised iron sights) and
+  // reveals tag_sight_off (folded sights) + tag_rail.
+  function meshRanges(part, kind, opticMounted) {
+    const unit = kind === 'tris' ? 3 : 6;
+    const total = kind === 'tris' ? part.triCount : part.count;
+    const g = part.groups && part.groups[kind];
+    if (!g) return total ? [[0, total]] : [];
+    const [n0, n1, n2] = g;
+    if (!opticMounted) {
+      const cnt = (n0 + n1) * unit;
+      return cnt ? [[0, cnt]] : [];
+    }
+    const out = [];
+    if (n0) out.push([0, n0 * unit]);
+    if (n2) out.push([(n0 + n1) * unit, n2 * unit]);
+    return out;
+  }
+
+  // Small per-viewmodel Y tweaks (inches) verified across all 45 MW3 first-person
+  // viewmodels so every ring, notch, and front post centres pixel-perfectly.
+  // [dy, eyePitchDeg] where dy shifts the sight line and eyePitchDeg aligns
+  // slightly canted rear-ring / front-post pairs concentrically.
+  const SIGHT_TWEAK = {
+    viewmodel_ksg_iw5:           [+0.08, -0.25],
+    viewmodel_remington_acr_iw5: [+0.04, -0.30],
+    viewmodel_striker_iw5:       [+0.26,  0.0],
+    viewmodel_type95_iw5:        [-0.24,  0.0],
+    viewmodel_mp7_iw5:           [+0.18,  0.0],
+    viewmodel_fmg_iw5:           [+0.24,  0.0],
+    viewmodel_m60_iw5:           [-0.60, -0.45],
+    viewmodel_mk46_iw5:          [-0.03, +0.02],
+    viewmodel_mp5_iw5:           [-0.08, +0.45],
+    viewmodel_mg36:              [-0.12, -0.40],
+    viewmodel_ak74u_iw5:         [-0.08,  0.0],
+    viewmodel_cm901:             [+0.02, -0.45],
+    viewmodel_m16_iw5:           [+0.08, +0.50],
+    viewmodel_g36_iw5:           [-0.02, +0.20],
+    viewmodel_desert_eagle_iw5:  [-0.04, -0.70, +0.1234],
+    viewmodel_usas12_iw5:        [-0.06, +0.75],
+    viewmodel_model_1887:        [-0.36,  0.0],
+  };
+
+  // Strip detached bind-pose reload shells floating above a viewmodel (e.g.
+  // Model 1887's two loose reload shells parked at y=4.96..7.45 above the gun).
+  const SIGHT_CLIP_Y = {
+    viewmodel_model_1887: 4.70,
+  };
+
+  // Column-major 4x4 mapping gun-local (+X forward, +Y up, +Z right)
+  // into OpenGL camera space (+X right, +Y up, -Z forward).
+  const GUN_TO_CAM = [
+    0, 0, -1, 0,
+    0, 1,  0, 0,
+    1, 0,  0, 0,
+    0, 0,  0, 1,
+  ];
+
+  // Linearly interpolate an extracted MW3 adsFireAnim / fireAnim tag_weapon
+  // keyframe track at `age` seconds after a shot leaves the barrel.
+  function sampleFireAnim(anim, age) {
+    if (!anim || !anim.frames || anim.frames.length < 2 || age < 0) return null;
+    const fps = anim.fps || 30;
+    const f = age * fps;
+    const last = anim.frames.length - 1;
+    if (f >= last) return null;
+    const i = Math.floor(f);
+    const u = f - i;
+    const a = anim.frames[i], b = anim.frames[Math.min(last, i + 1)];
+    return [
+      a[0] + (b[0] - a[0]) * u,
+      a[1] + (b[1] - a[1]) * u,
+      a[2] + (b[2] - a[2]) * u,
+      a[3] + (b[3] - a[3]) * u,
+      a[4] + (b[4] - a[4]) * u,
+      a[5] + (b[5] - a[5]) * u,
+    ];
+  }
+
+  class GunSight3D {
+    constructor() {
+      const c = document.createElement('canvas');
+      this.canvas = c;
+      const gl = c.getContext('webgl', {
+        antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true,
+      });
+      this.ok = !!gl;
+      if (!gl) return;
+      this.gl = gl;
+      this.cache = new Map(); // meshKey -> { gpu, sight }
+      this.fill = this._program(SHADE_VS, SIGHT_FILL_FS);
+      this.edge = this._program(LINE_VS, SIGHT_EDGE_FS);
+    }
+
+    _program(vs, fs) {
+      const gl = this.gl;
+      const sh = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('sight3d shader: ' + gl.getShaderInfoLog(s));
+        return s;
+      };
+      const p = gl.createProgram();
+      const vsh = sh(gl.VERTEX_SHADER, vs);
+      const fsh = sh(gl.FRAGMENT_SHADER, fs);
+      gl.attachShader(p, vsh); gl.attachShader(p, fsh); gl.linkProgram(p);
+      gl.deleteShader(vsh); gl.deleteShader(fsh);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('sight3d link: ' + gl.getProgramInfoLog(p));
+      const u = {}, a = {};
+      for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+        const n = gl.getActiveUniform(p, i).name;
+        u[n] = gl.getUniformLocation(p, n);
+      }
+      for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i++) {
+        const n = gl.getActiveAttrib(p, i).name;
+        a[n] = gl.getAttribLocation(p, n);
+      }
+      return { p, u, a };
+    }
+
+    _upload(mesh) {
+      const gl = this.gl;
+      const pos = b64(mesh.pos, Float32Array);
+      const Idx = mesh.idxType === 'u32' ? Uint32Array : Uint16Array;
+      const rawIdx = b64(mesh.idx, Idx);
+      const rawEdges = b64(mesh.edges, Idx);
+      const rawEn = b64(mesh.edgeNormals, Float32Array);
+      const clipY = SIGHT_CLIP_Y[mesh.name];
+      let idx = rawIdx, edges = rawEdges, en = rawEn, groups = mesh.groups || null;
+      if (clipY !== undefined) {
+        const keptIdx = [];
+        for (let i = 0; i < rawIdx.length; i += 3) {
+          const a = rawIdx[i], b = rawIdx[i + 1], c = rawIdx[i + 2];
+          if (pos[a * 3 + 1] <= clipY && pos[b * 3 + 1] <= clipY && pos[c * 3 + 1] <= clipY) {
+            keptIdx.push(a, b, c);
+          }
+        }
+        const keptEdges = [], keptEn = [];
+        for (let e = 0; e < rawEdges.length / 2; e++) {
+          const a = rawEdges[e * 2], b = rawEdges[e * 2 + 1];
+          if (pos[a * 3 + 1] <= clipY && pos[b * 3 + 1] <= clipY) {
+            keptEdges.push(a, b);
+            for (let k = 0; k < 6; k++) keptEn.push(rawEn[e * 6 + k]);
+          }
+        }
+        idx = new Idx(keptIdx);
+        edges = new Idx(keptEdges);
+        en = new Float32Array(keptEn);
+        groups = null;
+      }
+      // Make optic lens panes (reflex, EOTech, ACOG, HAMR) fully transparent so
+      // targets behind the glass are never dimmed by the solid fill pass, while
+      // keeping the outer metal bezel and wireframe rim crisp and solid.
+      const isOpticMesh = !!(mesh.tags && mesh.tags.tag_reticle_attach)
+        || /(reflex|eotech|acog|hamr|hybrid)/i.test(mesh.name || '');
+      if (isOpticMesh && !groups) {
+        const mb = mesh.bounds || [-2, 0, -1, 2, 2, 1];
+        const rt = mesh.tags && mesh.tags.tag_reticle_attach;
+        const ry = rt ? rt[7] : (mb[1] + 0.72 * (mb[4] - mb[1]));
+        const keptFill = [];
+        for (let i = 0; i < idx.length; i += 3) {
+          const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+          const ax = pos[a], ay = pos[a + 1], az = pos[a + 2];
+          const ux = pos[b] - ax, uy = pos[b + 1] - ay, uz = pos[b + 2] - az;
+          const vx = pos[c] - ax, vy = pos[c + 1] - ay, vz = pos[c + 2] - az;
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const area2 = Math.hypot(nx, ny, nz);
+          const absNx = area2 > 1e-6 ? Math.abs(nx / area2) : 0;
+          const cy = (ay + pos[b + 1] + pos[c + 1]) / 3;
+          const cz = (az + pos[b + 2] + pos[c + 2]) / 3;
+          const rad = Math.hypot(cy - ry, cz);
+          const isGlass = absNx > 0.80 && area2 * 0.5 > 0.042 && rad < 0.56;
+          if (!isGlass) keptFill.push(idx[i], idx[i + 1], idx[i + 2]);
+        }
+        idx = new Idx(keptFill);
+      }
+      const tri = new Float32Array(idx.length * 3);
+      for (let i = 0; i < idx.length; i++) {
+        tri[i * 3] = pos[idx[i] * 3]; tri[i * 3 + 1] = pos[idx[i] * 3 + 1]; tri[i * 3 + 2] = pos[idx[i] * 3 + 2];
+      }
+      // Flat face normals for crisp technical shading.
+      const nrm = new Float32Array(idx.length * 3);
+      for (let i = 0; i < idx.length; i += 3) {
+        const ax = tri[i * 3], ay = tri[i * 3 + 1], az = tri[i * 3 + 2];
+        const bx = tri[(i + 1) * 3] - ax, by = tri[(i + 1) * 3 + 1] - ay, bz = tri[(i + 1) * 3 + 2] - az;
+        const cx = tri[(i + 2) * 3] - ax, cy = tri[(i + 2) * 3 + 1] - ay, cz = tri[(i + 2) * 3 + 2] - az;
+        let nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        for (let k = 0; k < 3; k++) {
+          nrm[(i + k) * 3] = nx; nrm[(i + k) * 3 + 1] = ny; nrm[(i + k) * 3 + 2] = nz;
+        }
+      }
+      const E = edges.length / 2, F = 14;
+      const line = new Float32Array(E * 6 * F);
+      const corners = [[0, -1], [1, -1], [0, 1], [0, 1], [1, -1], [1, 1]];
+      let o = 0;
+      for (let e = 0; e < E; e++) {
+        const a = edges[e * 2] * 3, b = edges[e * 2 + 1] * 3;
+        for (const [cx, cy] of corners) {
+          line[o++] = pos[a]; line[o++] = pos[a + 1]; line[o++] = pos[a + 2];
+          line[o++] = pos[b]; line[o++] = pos[b + 1]; line[o++] = pos[b + 2];
+          line[o++] = en[e * 6]; line[o++] = en[e * 6 + 1]; line[o++] = en[e * 6 + 2];
+          line[o++] = en[e * 6 + 3]; line[o++] = en[e * 6 + 4]; line[o++] = en[e * 6 + 5];
+          line[o++] = cx; line[o++] = cy;
+        }
+      }
+      const buf = (data) => {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        return b;
+      };
+      // Scan centerline vertices of the bare weapon (body + tag_sight_on) to find
+      // the real front-sight tip & rear rail height, ignoring hidden sight_off/rail.
+      const bn = mesh.bounds || [-10, -5, -1, 10, 2, 1];
+      const midX = 0.5 * (bn[0] + bn[3]);
+      let frontY = -Infinity, frontX = bn[3];
+      let rearY = -Infinity, rearX = bn[0];
+      const activeIdxEnd = groups && groups.tris
+        ? (groups.tris[0] + groups.tris[1]) * 3
+        : idx.length;
+      for (let i = 0; i < activeIdxEnd; i++) {
+        const vi = idx[i] * 3;
+        const x = pos[vi], y = pos[vi + 1], z = pos[vi + 2];
+        if (Math.abs(z) < 0.42) {
+          if (x >= midX && y > frontY) { frontY = y; frontX = x; }
+          if (x < midX && y > rearY) { rearY = y; rearX = x; }
+        }
+      }
+      if (!isFinite(frontY)) frontY = bn[4];
+      if (!isFinite(rearY)) rearY = frontY;
+      return {
+        tris: buf(tri), nrms: buf(nrm), triCount: idx.length,
+        lines: buf(line), count: E * 6,
+        groups,
+        bounds: bn,
+        tags: mesh.tags || {},
+        frontY, frontX, rearY, rearX,
+      };
+    }
+
+    _get(mesh) {
+      if (!mesh || !mesh.pos) return null;
+      const key = mesh.name || (mesh.bounds ? mesh.bounds.join(',') : 'mesh');
+      let entry = this.cache.get(key);
+      if (!entry) {
+        if (this.cache.size >= 24) {
+          const oldest = this.cache.keys().next().value;
+          const old = this.cache.get(oldest);
+          const gl = this.gl;
+          gl.deleteBuffer(old.tris); gl.deleteBuffer(old.nrms); gl.deleteBuffer(old.lines);
+          this.cache.delete(oldest);
+        }
+        entry = this._upload(mesh);
+        this.cache.set(key, entry);
+      }
+      return entry;
+    }
+
+    /**
+     * Render `asset` ({ mesh, mounts: [{ tag, mesh }] }) looking down the sights.
+     * Returns `this.canvas` ready for `ctx.drawImage(canvas, x, y, w, h)`.
+     */
+    render(asset, opts) {
+      if (!this.ok || !asset || !asset.mesh) return null;
+      const base = this._get(asset.mesh);
+      if (!base) return null;
+      const gl = this.gl;
+      const dpr = Math.min(2, opts.dpr || 1);
+      const w = Math.max(4, Math.round(opts.w * dpr));
+      const h = Math.max(4, Math.round(opts.h * dpr));
+      if (this.canvas.width !== w || this.canvas.height !== h) {
+        this.canvas.width = w;
+        this.canvas.height = h;
+      }
+
+      const ads = opts.ads !== false;
+      // Continuous ADS blend [0..1] for smooth FPS ADS transitions (defaults to
+      // binary 1/0 for SightSimChart callers that only pass `ads: boolean`).
+      const rawAds = opts.adsFrac !== undefined ? Math.max(0, Math.min(1, opts.adsFrac)) : (ads ? 1 : 0);
+      const adsT = rawAds * rawAds * (3 - 2 * rawAds);
+      const bn = base.bounds;
+      const len = Math.max(4, bn[3] - bn[0]);
+      const tags = base.tags;
+
+      // Resolve attachments & check if an optic is mounted on the top rail.
+      const draws = [{ gpu: base, mount: null }];
+      let opticY = null, opticX = null, opticLensX = null, opticGlassR = 0.48;
+      for (const m of (asset.mounts || [])) {
+        const t = tags[m.tag];
+        if (!t || !m.mesh) continue;
+        const mg = this._get(m.mesh);
+        if (!mg) continue;
+        // First-person viewmodel tags keep CoD's Z-up basis ([.., 0,0,1,ty, 0,-1,0,tz])
+        // while attachment GLBs are already Y-up; undo the -90° X roll so optics mount upright!
+        const zUpTag = Math.abs(t[5]) < 0.5 && Math.abs(t[6]) > 0.5;
+        const mountM = zUpTag ? M4.mul(M4.fromMount(t), M4.rotX(rad(90))) : M4.fromMount(t);
+        draws.push({ gpu: mg, mount: mountM });
+        if (OPTIC_TAGS.has(m.tag)) {
+          const mb = mg.bounds;
+          const rt = mg.tags && mg.tags.tag_reticle_attach;
+          opticX = t[3];
+          opticLensX = rt ? (t[3] + rt[3]) : (t[3] + 0.5 * (mb[0] + mb[3]));
+          opticY = rt ? (t[7] + rt[7]) : (t[7] + mb[1] + 0.74 * (mb[4] - mb[1]));
+          opticGlassR = Math.max(0.28, Math.min(0.65, 0.38 * (mb[5] - mb[2])));
+        }
+      }
+
+      // Sight-line Y:
+      // - Mounted optic: aim straight through the centre of its lens window.
+      // - Explicit rear-sight bone (`tag_rear_sight`, present on ACR etc.): use it!
+      // - Hooded/peep iron sights: every rifle aperture has ~0.36" inner radius
+      //   below the hood peak regardless of pedestal height (fixes M4 ring,
+      //   ACR, CM901, MP7, SCAR, G36, etc. uniformly!).
+      // - Low open sights (AK-47 notch, pistols): aim just below the front tip.
+      const refTag = tags.tag_red_dot || tags.tag_eotech || tags.tag_acog_2 || tags.tag_hamr_hybrid;
+      const hoodY = (base.rearY - base.frontY > 2.0) ? base.frontY : Math.max(base.frontY, base.rearY);
+      let sightY;
+      let sightPitchDeg = 0;
+      let sightZ = 0;
+      if (opticY !== null) {
+        sightY = opticY;
+      } else if (tags.tag_rear_sight) {
+        sightY = tags.tag_rear_sight[7];
+      } else if (refTag && (hoodY - refTag[7]) > 0.35) {
+        const span = hoodY - refTag[7];
+        if (base.rearY - base.frontY > 0.8) {
+          sightY = refTag[7] + 0.72 * span;
+        } else {
+          // One sight-ring radius (~0.36") below the top of the aperture hood.
+          sightY = hoodY - Math.min(0.36, 0.36 * span);
+        }
+      } else {
+        sightY = hoodY - 0.06;
+      }
+      if (opticY === null) {
+        const tw = SIGHT_TWEAK[asset.mesh.name];
+        if (tw) { sightY += tw[0]; sightPitchDeg = tw[1]; if (tw[2]) sightZ = tw[2]; }
+      }
+      const rearRefX = opticX !== null ? opticX
+        : refTag ? refTag[3]
+        : (len > 18 ? bn[0] + len * 0.36 : bn[0] + len * 0.12);
+
+      // MW3 / IW5 uses 4:3 horizontal FOV with Hor+ scaling (0x472b70 / 0x410270):
+      // tan(vFov / 2) = tan(hFov43 / 2) * (3 / 4), fully respecting cg_fovScale.
+      const codVFov = (h43) =>
+        2 * Math.atan(Math.tan(rad(Math.max(25, Math.min(150, h43)) * 0.5)) * 0.75) * (180 / Math.PI);
+      const hipVFov = Math.max(40, Math.min(108, codVFov(opts.hipFov43 || 65)));
+      const adsVFov = Math.max(32, Math.min(86, codVFov(opts.adsFov43 || 50)));
+      const fovDeg = hipVFov + (adsVFov - hipVFov) * adsT;
+
+      // Camera eye sits at realistic MW3 cheek-weld distance behind the rear sight
+      // so the rear aperture frames naturally while the front sight sits deeper
+      // down the barrel toward the muzzle, never clipping the rear sight on kickback.
+      const eyeBack = len > 18 ? Math.max(5.8, len * 0.165) : 6.5;
+      const hasRearSight = opticX === null && base.rearY >= base.frontY - 1.2 && base.rearX < rearRefX;
+      const eyeX = hasRearSight
+        ? Math.min(rearRefX - eyeBack, base.rearX - 4.3)
+        : (rearRefX - eyeBack);
+      const effPitch = sightPitchDeg * adsT;
+      const adsEyeY = sightY - (effPitch ? Math.tan(rad(effPitch)) * (base.frontX - eyeX) : 0);
+      const hipZoomComp = 52 / hipVFov;
+      const hipEyeY = sightY + 2.35 * hipZoomComp;
+      const eyeY = hipEyeY + (adsEyeY - hipEyeY) * adsT;
+      const eyeZ = sightZ - 2.95 * hipZoomComp * (1 - adsT);
+      const maxSafeNear = hasRearSight ? Math.max(0.45, (base.rearX - eyeX) - 2.9) : 1.8;
+      const near = Math.min(maxSafeNear, 0.9 + (Math.max(0.9, (rearRefX - eyeX) * 0.22) - 0.9) * adsT);
+      const far = len + (rearRefX - eyeX) + 30;
+
+      // 1. Real extracted MW3 adsFireAnim / fireAnim on tag_weapon (0,0,0), with
+      //    procedural rear-grip muzzle whip fallback when no XAnim is cached.
+      const imp = opts.impulse || 0;
+      const animSample = (opts.fireAnim && opts.shotAge !== undefined)
+        ? sampleFireAnim(opts.fireAnim, opts.shotAge) : null;
+      let whipM;
+      if (animSample) {
+        const [tx, ty, tz, upDeg, rightDeg, rollDeg] = animSample;
+        const extraRoll = (opts.gunRight || 0) * 0.9 + (opts.swayX || 0) * 1.1;
+        whipM = M4.mul(
+          M4.trans(tx, ty, tz),
+          M4.mul(
+            M4.rotY(-rad(rightDeg)),
+            M4.mul(M4.rotZ(rad(upDeg)), M4.rotX(rad(rollDeg + extraRoll)))
+          )
+        );
+      } else {
+        const barrelKickDeg = opts.barrelKickDeg !== undefined ? opts.barrelKickDeg : 2.1;
+        const whipUp = rad(barrelKickDeg * imp);
+        const whipRoll = rad((opts.gunRight || 0) * 1.45 + (opts.swayX || 0) * 1.6);
+        const kickBack = imp * (1.25 - 0.30 * adsT);
+        const gripX = rearRefX - 1.5;
+        const gripY = sightY - 2.6;
+        whipM = M4.mul(
+          M4.trans(gripX - kickBack, gripY, 0),
+          M4.mul(M4.rotZ(whipUp), M4.mul(M4.rotX(whipRoll), M4.trans(-gripX, -gripY, 0)))
+        );
+      }
+
+      // 2. Engine gunAngles + BG_CalculateWeaponMovement_Sway (0x439ea0 / 0x43a830
+      //    / 0x47bc80): rotates around the camera eye origin and shifts off-center,
+      //    so hard-kicking guns physically jump & rattle off the center of screen.
+      const rotScale = opts.rotScale !== undefined ? opts.rotScale : 1.0;
+      const swayUp = opts.swayY || 0;
+      const swayRight = opts.swayX || 0;
+      const swayOffH = opts.swayOffX || 0; // +Z right in gun-local inches
+      const swayOffV = opts.swayOffY || 0; // +Y up in gun-local inches
+      const reloadT = Math.max(0, Math.min(1, opts.reloadFrac || 0));
+      const reloadDrop = Math.sin(reloadT * Math.PI);
+      const upRad = rad((opts.gunUp || 0) * rotScale + swayUp - reloadDrop * 22);
+      const rightRad = rad((opts.gunRight || 0) * rotScale + swayRight - reloadDrop * 14);
+      const reloadRoll = rad(-reloadDrop * 34);
+      const eyePivotM = M4.mul(
+        M4.trans(eyeX, eyeY - reloadDrop * 1.6 + swayOffV, sightZ + swayOffH),
+        M4.mul(
+          M4.rotY(-rightRad),
+          M4.mul(M4.rotZ(upRad), M4.mul(M4.rotX(reloadRoll), M4.trans(-eyeX, -eyeY, -sightZ)))
+        )
+      );
+      const recoilM = M4.mul(eyePivotM, whipM);
+
+      // Hipfire angles the gun slightly inward toward screen centre, fading to 0 in ADS.
+      const hipScale = 1 - adsT;
+      const hipTurn = hipScale > 0.001
+        ? M4.mul(M4.rotY(rad(3.4 * hipScale)), M4.rotZ(rad(-1.6 * hipScale))) : null;
+      const gunWorld = hipTurn ? M4.mul(hipTurn, recoilM) : recoilM;
+
+      const proj = M4.perspective(rad(fovDeg), w / h, near, far);
+      // Align the 3D sight axis to the caller's exact crosshair Y fraction.
+      proj[9] = 2 * ((opts.centerFrac || 0.5) - 0.5);
+      const eyeTilt = effPitch ? M4.rotX(rad(-effPitch)) : null;
+      const viewBase = M4.mul(GUN_TO_CAM, M4.trans(-eyeX, -eyeY, -eyeZ));
+      const view = eyeTilt ? M4.mul(eyeTilt, viewBase) : viewBase;
+      const vp = M4.mul(proj, view);
+      const cam = [eyeX, eyeY, eyeZ];
+
+      // Project the mounted optic's 3D glass window & collimated reticle point
+      // through the exact same vp * gunWorld matrix so red dots kick, roll, and
+      // sway in lockstep with adsFireAnim + gunAngles + BG_CalculateWeaponMovement_Sway.
+      this.lastReticle = null;
+      if (opticY !== null && opticLensX !== null) {
+        const xformPt = (m, px, py, pz) => [
+          m[0] * px + m[4] * py + m[8] * pz + m[12],
+          m[1] * px + m[5] * py + m[9] * pz + m[13],
+          m[2] * px + m[6] * py + m[10] * pz + m[14],
+        ];
+        const projCss = (p) => {
+          const cx = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+          const cy = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+          const cw = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+          if (cw <= 0.05) return null;
+          return {
+            x: (cx / cw * 0.5 + 0.5) * opts.w,
+            y: (0.5 - cy / cw * 0.5) * opts.h,
+          };
+        };
+        const lensW = xformPt(gunWorld, opticLensX, sightY, 0);
+        // Collimated reflex focus ~38 in ahead of the lens: delivers the full
+        // adsFireAnim pitch/roll jump + gunAngles kick off center without being
+        // cancelled by translational housing sway, while keeping natural parallax
+        // inside the reflex glass window.
+        const retW = xformPt(gunWorld, opticLensX + 38.0, sightY, 0);
+        const edgeW = xformPt(gunWorld, opticLensX, sightY + opticGlassR, 0);
+        const lensCss = projCss(lensW);
+        const retCss = projCss(retW);
+        const edgeCss = projCss(edgeW);
+        if (lensCss && retCss) {
+          this.lastReticle = {
+            x: retCss.x,
+            y: retCss.y,
+            lensX: lensCss.x,
+            lensY: lensCss.y,
+            lensR: edgeCss ? Math.max(6, Math.hypot(edgeCss.x - lensCss.x, edgeCss.y - lensCss.y)) : 28,
+          };
+        }
+      }
+
+      const ink = hexRgb(opts.color, '9FE22E');
+      const bg = hexRgb(opts.bg, '050805');
+      const hot = opts.hot || 0;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      // 1. Solid dark-tinted gun body (writes depth so gun occludes soldier & back edges).
+      gl.depthFunc(gl.LESS);
+      gl.disable(gl.BLEND);
+      const F = this.fill;
+      gl.useProgram(F.p);
+      gl.uniformMatrix4fv(F.u.uViewProj, false, vp);
+      gl.uniform3fv(F.u.uCam, cam);
+      gl.uniform3fv(F.u.uBg, bg);
+      gl.uniform3fv(F.u.uInk, ink);
+      gl.uniform1f(F.u.uAlpha, 0.88);
+      gl.enableVertexAttribArray(F.a.aPos);
+      gl.enableVertexAttribArray(F.a.aNrm);
+      for (const d of draws) {
+        const m = d.mount ? M4.mul(gunWorld, d.mount) : gunWorld;
+        gl.uniformMatrix4fv(F.u.uModel, false, m);
+        gl.bindBuffer(gl.ARRAY_BUFFER, d.gpu.tris);
+        gl.vertexAttribPointer(F.a.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, d.gpu.nrms);
+        gl.vertexAttribPointer(F.a.aNrm, 3, gl.FLOAT, false, 0, 0);
+        for (const [first, count] of meshRanges(d.gpu, 'tris', !d.mount && opticY !== null)) {
+          gl.drawArrays(gl.TRIANGLES, first, count);
+        }
+      }
+      gl.disableVertexAttribArray(F.a.aPos);
+      gl.disableVertexAttribArray(F.a.aNrm);
+
+      // 2. Crisp silhouette & crease edges (subtle ghost back-edges + bright front edges).
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const L = this.edge;
+      gl.useProgram(L.p);
+      gl.uniformMatrix4fv(L.u.uViewProj, false, vp);
+      gl.uniform3fv(L.u.uCam, cam);
+      gl.uniform2f(L.u.uRes, w, h);
+      gl.uniform1f(L.u.uHalf, 1.55 * dpr);
+      gl.uniform1f(L.u.uCrease, Math.cos(rad(35)));
+      gl.uniform1f(L.u.uBias, 0.0009);
+      gl.uniform3fv(L.u.uInk, ink);
+      const stride = 14 * 4;
+      const attrs = [['aA', 3, 0], ['aB', 3, 12], ['aN1', 3, 24], ['aN2', 3, 36], ['aCorner', 2, 48]];
+      for (const [n] of attrs) gl.enableVertexAttribArray(L.a[n]);
+      const flashBoost = 1 + 0.35 * (opts.impulse || 0);
+      for (const [fn, gain, hAmt] of [[gl.GREATER, 0.14, 0], [gl.LEQUAL, 0.95 * flashBoost, hot]]) {
+        gl.depthFunc(fn);
+        gl.uniform1f(L.u.uGain, gain);
+        gl.uniform1f(L.u.uHot, hAmt);
+        for (const d of draws) {
+          const m = d.mount ? M4.mul(gunWorld, d.mount) : gunWorld;
+          gl.uniformMatrix4fv(L.u.uModel, false, m);
+          gl.bindBuffer(gl.ARRAY_BUFFER, d.gpu.lines);
+          for (const [n, size, off] of attrs) gl.vertexAttribPointer(L.a[n], size, gl.FLOAT, false, stride, off);
+          for (const [first, count] of meshRanges(d.gpu, 'edges', !d.mount && opticY !== null)) {
+            gl.drawArrays(gl.TRIANGLES, first, count);
+          }
+        }
+      }
+      for (const [n] of attrs) gl.disableVertexAttribArray(L.a[n]);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.disable(gl.DEPTH_TEST);
+      return this.canvas;
+    }
+  }
+
+  let _sharedSight3d = null;
+  GunSight3D.shared = () => {
+    if (!_sharedSight3d) _sharedSight3d = new GunSight3D();
+    return _sharedSight3d.ok ? _sharedSight3d : null;
+  };
+
   window.ModelScope = ModelScope;
+  window.GunSight3D = GunSight3D;
   // The switch's waves, for the install atom's flash (app.js drawAtomWaves):
   // one set of waves in the app, as the canvas board's Tweaks left them.
   ModelScope.waves = { WAVES, WAVE_SET, HAZE_SET, waveY, burstAt, taper };

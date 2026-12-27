@@ -283,6 +283,7 @@ class App:
                 "externalInstall": self._external_install(game_id),
                 "detectedMods": self.detected_mods(game_id),
                 "stockSource": self.stock_source(game_id),
+                "hasBotcal": a.botcal_module() is not None,
             })
         return out
 
@@ -312,6 +313,8 @@ class App:
             "workspace": str(self.config.workspace),
             "backupDir": backups[0] if backups else None,
         }
+        if entry.patched_files:
+            payload["patchedFiles"] = entry.patched_files
         try:
             from .modstore import atomic_write_text
 
@@ -453,7 +456,69 @@ class App:
             d["modName"] = None
         backups = [str(Path(p).parent) for p in entry.backups.values()]
         d["backupDir"] = backups[0] if backups else None
+        if game_id == "iw5" and entry.method == "core_patch":
+            pluto_status = self.plutonium_patch_status(game_id)
+            if pluto_status is not None:
+                d["plutoniumPatch"] = pluto_status
         return d
+
+    def plutonium_patch_status(self, game_id: str = "iw5") -> dict[str, Any] | None:
+        """Read-only check whether Plutonium's launcher reverted ``plutonium_common_mp.ff``."""
+        if game_id != "iw5":
+            return None
+        entry = self.store.get_installed(game_id)
+        if entry is None or entry.method != "core_patch":
+            return None
+        from .games.iw5 import zonepeek
+
+        return zonepeek.inspect_plutonium_patch(
+            entry=entry.as_json(),
+            workspace=self.config.workspace,
+        )
+
+    def reapply_plutonium_patch(
+        self,
+        game_id: str = "iw5",
+        *,
+        allow_running_skip: bool = False,
+    ) -> dict[str, Any] | None:
+        """Re-apply the saved patched ``plutonium_common_mp.ff`` if Plutonium reverted it.
+
+        Only overwrites when the live file matches the exact backed-up stock hash
+        and no IW5 process is running.
+        """
+        if game_id != "iw5" or self.read_only:
+            return self.plutonium_patch_status(game_id)
+        entry = self.store.get_installed(game_id)
+        if entry is None or entry.method != "core_patch":
+            return None
+        from .games.iw5 import gameconsole, zonepeek
+
+        status = zonepeek.inspect_plutonium_patch(
+            entry=entry.as_json(),
+            workspace=self.config.workspace,
+        )
+        if status is None or status["state"] != "reverted":
+            return status
+
+        instances = [
+            inst for inst in gameconsole.list_instances()
+            if not inst.game or inst.game.lower().startswith("iw5")
+        ]
+        if instances:
+            if allow_running_skip:
+                return status
+            raise SessionError(
+                "Close every MW3 client and dedicated server before re-applying "
+                "plutonium_common_mp.ff."
+            )
+        try:
+            return zonepeek.ensure_plutonium_patch(
+                entry=entry.as_json(),
+                workspace=self.config.workspace,
+            )
+        except zonepeek.ZoneError as exc:
+            raise SessionError(str(exc)) from exc
 
     def stock_source(self, game_id: str) -> dict[str, Any]:
         """Where "the stock game values" are read from right now.
@@ -588,7 +653,8 @@ class App:
                 self.adapter(game_id).cache_dir)
         return lib
 
-    def weapon_art(self, game_id: str, name: str, *, retry: bool = False) -> dict[str, Any]:
+    def weapon_art(self, game_id: str, name: str, *, variant: str | None = None,
+                   retry: bool = False) -> dict[str, Any]:
         """What a scope draws for one weapon, or why it cannot draw it yet.
 
         The first ask on a machine starts the model extraction in the
@@ -656,6 +722,13 @@ class App:
             raise KeyError(f"no extracted model {model!r}")
         return data
 
+    def weapon_fire_anim(self, game_id: str, anim: str) -> dict[str, Any]:
+        """Extracted tag_weapon fire-animation curve for an xanim name, if available."""
+        if game_id != "iw5":
+            return {"name": anim, "anim": None}
+        lib = self._model_library(game_id)
+        return {"name": anim, "anim": lib.fire_anim(anim)}
+
     # -- mods -------------------------------------------------------------
 
     def list_mods(self, game_id: str | None = None) -> list[dict[str, Any]]:
@@ -678,9 +751,8 @@ class App:
         adapter = self.adapter(game_id)
         weapons = self.import_stock(game_id) if from_stock else {}
         profs = adapter.stock_proficiencies() if from_stock else {}
-        rules = self.schema(game_id).rules
         mod = self.store.create_mod(name, game_id, description)
-        self.store.save_version(mod.mod_id, weapons, rules,
+        self.store.save_version(mod.mod_id, weapons, self.schema(game_id).rules,
                                 "stock", note="Imported unmodified from the game files.",
                                 proficiencies=profs)
         return self.store.get_mod(mod.mod_id)
@@ -830,12 +902,11 @@ class App:
         """
         from . import modimport
 
-        game = game_id or "iw5"
+        game = game_id or (self.project.game if self.project is not None else "iw5")
         a = self.adapter(game)
         if not hasattr(a, "_stock_files"):
             raise SessionError(
-                f"Reading a built fastfile back is only supported for "
-                f"{self.adapter('iw5').display}.")
+                f"Reading a built fastfile back is not supported for {a.display}.")
         # Stock first: this is what unpacks the game's weapon files, and reading
         # `_stock_files()` before it means a workspace that has never imported
         # is told there is nothing to compare against -- on the one path where
@@ -1139,13 +1210,26 @@ class App:
         self.journal.record("bot_class_weight", cls=cls, value=value)
         return dict(table)
 
+    def botcal_for(self, game_id: str | None = None) -> Any:
+        """Resolve the bot calibration module for ``game_id`` via its GameAdapter."""
+        gid = game_id
+        if gid is None:
+            gid = self.project.game if self.project is not None else "iw5"
+        adapter = self.adapter(gid)
+        mod = adapter.botcal_module() if hasattr(adapter, "botcal_module") else None
+        if mod is not None:
+            return mod
+        if gid == "iw5":
+            from .games.iw5 import botcal
+            return botcal
+        raise SessionError(f"Bot calibration is not available for game {gid!r}.")
+
     def set_bot_settings(self, *, mode: str | None = None,
                          convergence: str | None = None) -> dict[str, str]:
         """Persist the open mod's Bots-tab Baseline (mode) and Pick Lean (convergence)."""
-        from .games.iw5 import botcal
-
         with self._lock:
             p = self._require_project()
+            botcal = self.botcal_for(p.game)
             changed = False
             if mode is not None:
                 if mode not in botcal.MODES:
@@ -1194,12 +1278,11 @@ class App:
         the same thing in the same words, because the two halves have to agree
         about it and neither can see the other.
         """
-        from .games.iw5 import botcal
-
+        p = self._require_project()
+        botcal = self.botcal_for(p.game)
         if item in botcal.EXCL_NEVER:
             raise ValueError(f"{item!r} is what an empty slot is; it cannot be "
                              "excluded")
-        p = self._require_project()
         if weapon is None:
             table = p.bot.setdefault("exclude", [])
         else:
@@ -1244,9 +1327,8 @@ class App:
         editor concept -- the exported table is one number per weapon and has no
         idea a class default existed.
         """
-        from .games.iw5 import botcal
-
         p = self._require_project()
+        botcal = self.botcal_for(p.game)
         by_class = p.bot.get("classWeights") or {}
         # A class default is a pick weight, and pick weight is a loadout
         # decision, so it resolves by the class a bot draws the gun as: the
@@ -1548,6 +1630,41 @@ class App:
         return {"category": category,
                 "pool": sorted({w.category for w in pool}),
                 "weapons": len(pool), "fields": fields}
+
+    #: Display order for weapon classes in animation pickers.
+    _ANIM_CAT_ORDER = (
+        "assault", "smg", "lmg", "sniper", "shotgun", "pistol",
+        "rifle", "mg", "spread", "launcher", "projectile",
+    )
+
+    def fire_anims(self) -> dict[str, Any]:
+        """Stock fire/idle animation catalog for every weapon of the open game.
+
+        Used by the ADS fire animation control so a weapon can reinstate its own
+        stock fire animation, flatten to idle, or swap with any other weapon's
+        ADS fire animation in one click.
+        """
+        p = self._require_project()
+        stock = self.import_stock(p.game)
+        order = {c: i for i, c in enumerate(self._ANIM_CAT_ORDER)}
+        items: list[dict[str, str]] = []
+        for name, w in stock.items():
+            ads = str(w.master.get("adsFireAnim") or "").strip()
+            hip = str(w.master.get("fireAnim") or "").strip()
+            idle = str(w.master.get("idleAnim") or "").strip()
+            if not ads and not hip:
+                continue
+            items.append({
+                "name": name,
+                "display": w.display or name,
+                "category": w.category or "other",
+                "adsFireAnim": ads,
+                "fireAnim": hip,
+                "idleAnim": idle,
+            })
+        items.sort(key=lambda x: (order.get(x["category"], 99), x["category"],
+                                  x["display"].lower(), x["name"]))
+        return {"game": p.game, "weapons": items}
 
     def version_changes(self, older: int, newer: int) -> dict[str, Any]:
         """Which fields each weapon changed between two saved versions of the
@@ -2043,18 +2160,24 @@ class App:
                           f"about {size:.2f} MB",
                           "confirmation given" if plan.acknowledgement else "")
 
-            # Check before uninstalling a currently working mod (both routes
-            # require MW3 to be closed so files are never locked mid-swap).
-            if v.game == "iw5":
+            # Check before uninstalling a currently working mod (require the
+            # target game to be closed so fastfiles are never locked mid-swap).
+            if v.game in ("iw5", "t4"):
                 from .games.iw5 import gameconsole
 
-                if gameconsole.is_game_running():
+                instances = gameconsole.list_instances()
+                matching = [
+                    inst for inst in instances
+                    if not inst.game or inst.game.lower().startswith(v.game)
+                ]
+                label = "World at War" if v.game == "t4" else "MW3"
+                if matching:
                     raise SessionError(
-                        "Close every MW3 client and dedicated server before replacing "
+                        f"Close every {label} client and dedicated server before replacing "
                         "common_mp.ff and patch_mp.ff."
                         if plan.method == "core_patch" else
-                        f"Close every MW3 client and dedicated server before installing into mods/{mod_id}.")
-                progress.note("No MW3 client or server is running")
+                        f"Close every {label} client and dedicated server before installing into mods/{mod_id}.")
+                progress.note(f"No {label} client or server is running")
 
             progress.update("Preparing the selected version…", 1, 10,
                             sub=f'v{v.info.number} "{v.info.label}"')
@@ -2072,9 +2195,9 @@ class App:
             backup_dir = self.store.new_backup_dir(v.game)
             adapter = self._adapter_for(v.game, mod_id)
             botcal_data: bytes | None = None
-            if v.game == "iw5" and plan.method == "mod_folder":
+            if plan.method == "mod_folder":
                 try:
-                    botcal_data = self._build_iw5_botcal_dat(v, mod_id, adapter)
+                    botcal_data = self._build_botcal_dat(v, mod_id, adapter)
                 except Exception as exc:  # noqa: BLE001 - calibration must not block mod install
                     progress.note("Skipped per-mod botcal.dat", str(exc))
             result = _call(
@@ -2092,6 +2215,7 @@ class App:
                 written=result.written,
                 backups=result.backups,
                 method=result.method,
+                patched_files=result.patched_files,
             )
             # An adapter without per-file reports still says what it wrote.
             for dest in result.written:
@@ -2109,16 +2233,26 @@ class App:
         finally:
             self._busy_lock.release()
 
-    def _build_iw5_botcal_dat(self, v: ModVersion, mod_id: str, adapter: GameAdapter) -> bytes:
-        from .games.iw5 import botcal
-
-        stock = self.import_stock("iw5")
-        loadout = botcal.app_loadout_classes(self)
+    def _build_botcal_dat(self, v: ModVersion, mod_id: str, adapter: GameAdapter) -> bytes | None:
+        try:
+            botcal = self.botcal_for(v.game)
+        except SessionError:
+            return None
+        if not hasattr(botcal, "build_botcal_dat_for_mod"):
+            return None
+        stock = self.import_stock(v.game)
+        loadout = botcal.app_loadout_classes(self) if hasattr(botcal, "app_loadout_classes") else {}
         return botcal.build_botcal_dat_for_mod(
             v.weapons, stock, mod_name=mod_id, version=v.info.number,
             bot=v.bot, loadout=loadout,
             dual_wield=getattr(adapter, "dual_wield", None),
         )
+
+    def _build_iw5_botcal_dat(self, v: ModVersion, mod_id: str, adapter: GameAdapter) -> bytes:
+        data = self._build_botcal_dat(v, mod_id, adapter)
+        if data is None:
+            raise SessionError(f"No botcal builder for {v.game!r}")
+        return data
 
     def export_server_package(self, mod_id: str, version: int | None = None) -> dict[str, Any]:
         """Write a version out as a package for a server, into the workspace."""
@@ -2141,11 +2275,10 @@ class App:
             mod = self.store.get_mod(mod_id)
             title = f"{mod.name} v{v.info.number} \"{v.info.label}\""
             botcal_data: bytes | None = None
-            if v.game == "iw5":
-                try:
-                    botcal_data = self._build_iw5_botcal_dat(v, mod_id, adapter)
-                except Exception:  # noqa: BLE001
-                    botcal_data = None
+            try:
+                botcal_data = self._build_botcal_dat(v, mod_id, adapter)
+            except Exception:  # noqa: BLE001
+                botcal_data = None
             try:
                 return _call(
                     adapter.export_server_package,
@@ -2212,17 +2345,48 @@ class App:
     # delivered. See codlab/games/iw5/gameconsole.py for why it needs a helper
     # process to do it.
 
-    def bot_mod(self, *, check_game: bool = True) -> dict[str, Any]:
+    def export_botcal_gsc(
+        self,
+        game_id: str | None = None,
+        *,
+        out_path: str | Path | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Export a game's generated bot weapon table (e.g. T4 ``_bot_weapondata_t4.gsc``).
+
+        When ``out_path`` is supplied, it must stay inside the workspace or match
+        the module's own default repo output path (prevents arbitrary writes).
+        """
+        gid = game_id or (self.project.game if self.project is not None else "iw5")
+        botcal = self.botcal_for(gid)
+        if not hasattr(botcal, "export_weapondata_gsc"):
+            raise SessionError(f"GSC bot weapon export is not supported for game {gid!r}.")
+        resolved_out: Path | None = None
+        if out_path is not None:
+            cand = Path(out_path).resolve()
+            default_out = getattr(botcal, "DEFAULT_GSC_OUT", None)
+            allowed = _is_within(cand, self.config.workspace.resolve()) or (
+                default_out is not None and cand == Path(default_out).resolve()
+            )
+            if not allowed:
+                raise SessionError(
+                    f"Refusing to write bot weapon GSC outside workspace or default target: {cand}"
+                )
+            resolved_out = cand
+        return botcal.export_weapondata_gsc(self, out_path=resolved_out, body=body)
+
+    def bot_mod(self, *, check_game: bool = True, game_id: str | None = None) -> dict[str, Any]:
         """Which bot mod is installed, and may the Bots tab act on it.
 
-        The Bots tab used to be live whenever the game was MW3 and nothing else,
-        so it measured and reported a calibration for bots that might not exist.
-        This is the check it never had.
-
-        ``check_game`` costs a process enumeration, so the cheap callers turn it
-        off; the tab itself wants it, because "MW3 is running" is the difference
-        between a table that reaches the game and one that does not.
+        Dispatches through the active game's adapter when it defines
+        ``bot_mod_status`` (e.g. World at War T4), leaving MW3/IW5 on its
+        existing ``botmod.status`` detector untouched.
         """
+        gid = game_id or (self.project.game if self.project is not None else "iw5")
+        adapter = self.adapter(gid)
+        if hasattr(adapter, "bot_mod_status"):
+            return adapter.bot_mod_status(self, game_running=None)
+
         from . import botmod
 
         running = None
@@ -2243,12 +2407,14 @@ class App:
         than at launch time, because the point is to pick up the name from a
         game the *launcher* started.
         """
+        from .config import sanitize_player_name
         from .games.iw5 import gameconsole
 
         instances = gameconsole.list_instances()
-        for i in instances:
-            if i.kind == "client" and self.config.note_launcher_name(i.name):
-                break
+        if not self.config.read_only and not sanitize_player_name(self.config.player_name, allow_unknown=True):
+            for i in instances:
+                if i.kind == "client" and self.config.note_launcher_name(i.name):
+                    break
         return [i.as_json() for i in instances]
 
     def send_console(self, commands: Sequence[str],
@@ -2338,9 +2504,11 @@ class App:
     #: `fs_game is "mods/<x>"`, as the console answers it. The value is quoted
     #: and can carry colour codes, so match the quotes rather than the tail.
     _FS_GAME_ANSWER = re.compile(r'fs_game is "(?:\^\d)?([^"]*?)(?:\^\d)?"')
+    #: `name is "<player>"`, as the console answers `get name`.
+    _NAME_ANSWER = re.compile(r'(?:^|\s)name is "([^"]*)"')
 
     def read_fs_game(self, pid: int | None = None) -> tuple[int, str | None]:
-        """Ask a running game which mod it has loaded.
+        """Ask a running game which mod it has loaded (and passively learn player name).
 
         Doubles as the readiness probe. It is a *read*: safe to repeat while
         waiting for the main menu, which a mod switch emphatically is not --
@@ -2348,14 +2516,25 @@ class App:
         send-then-check readiness loop banks one switch per attempt and the game
         runs all of them at once.
         """
+        from .config import sanitize_player_name
         from .games.iw5 import gameconsole
 
-        report = _console_call(gameconsole.send, ["get fs_game"], pid=pid)
+        report = _console_call(gameconsole.send, ["get fs_game", "get name"], pid=pid)
         answer = None
+        learned_name = None
         for line in report.get("tail") or []:
             m = self._FS_GAME_ANSWER.search(line)
             if m:
                 answer = m.group(1)
+            mn = self._NAME_ANSWER.search(line)
+            if mn:
+                learned_name = mn.group(1)
+        if (
+            learned_name
+            and not self.config.read_only
+            and not sanitize_player_name(self.config.player_name, allow_unknown=True)
+        ):
+            self.config.note_launcher_name(learned_name)
         return report["pid"], answer
 
     def apply_installed(self, game_id: str = "iw5",
@@ -2371,6 +2550,21 @@ class App:
         refusal -- two of MW3's three proficiency dvars are cheat protected and
         fail silently otherwise.
         """
+        if game_id == "t4":
+            entry = self.store.get_installed("t4")
+            mod_folder = f"mods/{entry.mod_id}" if entry is not None else ""
+            return {
+                "game": "t4",
+                "ready": True,
+                "applied": False,
+                "supportsHotApply": False,
+                "modFolder": mod_folder,
+                "reason": (
+                    f"World at War loads {mod_folder} at startup via +set fs_game and cannot hot-swap at the main menu. Launch or restart World at War to load it."
+                    if entry is not None else "No World at War mod is currently installed."
+                ),
+                "tail": [],
+            }
         from .games.iw5 import gameconsole
 
         commands = self.installed_apply_commands(game_id)
@@ -2467,14 +2661,28 @@ class App:
 
     def launch_client(self, game_id: str = "iw5", **options: Any) -> dict[str, Any]:
         """Start the game with whatever mod is installed already selected."""
+        a = self.adapter(game_id)
+        if hasattr(a, "launch_client"):
+            return a.launch_client(self, options)
+
         from .games.iw5 import gameconsole
 
+        pluto_patch = (
+            self.reapply_plutonium_patch(game_id, allow_running_skip=True)
+            if game_id == "iw5" else None
+        )
         install, opts = self._client_options(game_id, options, remember=True)
         result = _console_call(gameconsole.launch_client, install, opts)
         result["startup"] = list(opts.startup)
+        if pluto_patch is not None:
+            result["plutoniumPatch"] = pluto_patch
         return result
 
     def preview_client(self, game_id: str = "iw5", **options: Any) -> dict[str, Any]:
+        a = self.adapter(game_id)
+        if hasattr(a, "preview_client_launch"):
+            return a.preview_client_launch(self, options)
+
         from .games.iw5 import gameconsole
 
         install, opts = self._client_options(game_id, options)
@@ -2498,9 +2706,10 @@ class App:
             "installedMethod": (e.method if (e := self.store.get_installed(game_id)) else ""),
             # Where the name on that command line came from, so the panel can
             # say so instead of presenting a name from nowhere.
-            "nameSource": ("typed" if self.config.player_name
-                           else "launcher" if self.config.launcher_name else "none"),
-            "launcherName": self.config.launcher_name,
+            "nameSource": self.config.name_source,
+            "launcherName": self.config.auto_name,
+            "detectedName": self.config.detected_name,
+            "effectiveName": opts.name,
         }
 
     def _client_options(self, game_id: str, options: dict[str, Any],
@@ -2512,6 +2721,7 @@ class App:
         overwrite a good value with a passing one. A launch is the deliberate
         act, so a launch is what commits.
         """
+        from .config import sanitize_player_name
         from .games.iw5 import gameconsole
 
         options = dict(options)
@@ -2523,22 +2733,35 @@ class App:
 
         # Typed values win for this call whether or not they are remembered,
         # so the preview always describes the launch that button would perform.
-        name = options.pop("name", None)
-        # No name given: use whatever the launcher uses. `effective_name` is the
-        # typed one if there is one and the observed launcher name otherwise,
-        # and empty is a real answer -- `build_client_args` then leaves `+name`
-        # off the command line entirely rather than passing an empty one.
-        name = self.config.effective_name if name is None else str(name)
+        raw_name = options.pop("name", None)
+        auto_name = self.config.auto_name
+        if raw_name is None:
+            # No name given: use effective_name (typed override, learned console
+            # name, or Bot Warfare Reborn's saved player name).
+            name = self.config.effective_name
+        else:
+            typed = sanitize_player_name(raw_name, allow_unknown=True)
+            # Clearing the box falls back to any auto-detected name rather than
+            # dropping the user into "Unknown Soldier".
+            name = typed or auto_name
         args = options.pop("args", None)
         args = self.config.launch_args if args is None else str(args)
-        if remember and (name != self.config.player_name
-                         or args != self.config.launch_args):
-            # A name typed back exactly as the launcher's is not a choice to
-            # pin it: storing it would freeze this machine's name into the
-            # config the moment somebody opened the panel and pressed Launch.
-            self.config.player_name = "" if name == self.config.launcher_name else name
-            self.config.launch_args = args
-            self.config.save()
+        if remember and not self.config.read_only:
+            changed = False
+            if raw_name is not None:
+                typed = sanitize_player_name(raw_name, allow_unknown=True)
+                # A name typed back identically to the auto-detected name is not
+                # a choice to pin it: keep player_name empty so future name
+                # changes continue tracking automatically.
+                new_player_name = "" if (not typed or typed == auto_name) else typed
+                if new_player_name != self.config.player_name:
+                    self.config.player_name = new_player_name
+                    changed = True
+            if args != self.config.launch_args:
+                self.config.launch_args = args
+                changed = True
+            if changed:
+                self.config.save()
 
         options["name"] = name
         if "startup" in options:
@@ -2575,10 +2798,21 @@ class App:
 
     def launch_dedicated(self, game_id: str = "iw5", **options: Any) -> dict[str, Any]:
         """Start a local dedicated server, isolated to loopback by default."""
+        a = self.adapter(game_id)
+        if hasattr(a, "launch_dedicated"):
+            return a.launch_dedicated(self, options)
+
         from .games.iw5 import gameconsole
 
+        pluto_patch = (
+            self.reapply_plutonium_patch(game_id, allow_running_skip=True)
+            if game_id == "iw5" else None
+        )
         install, opts = self._dedicated_options(game_id, options)
-        return _console_call(gameconsole.launch_dedicated, install, opts)
+        result = _console_call(gameconsole.launch_dedicated, install, opts)
+        if pluto_patch is not None:
+            result["plutoniumPatch"] = pluto_patch
+        return result
 
     def preview_dedicated(self, game_id: str = "iw5", **options: Any) -> dict[str, Any]:
         """The exact command a launch would run, without running it.
@@ -2586,6 +2820,10 @@ class App:
         Built by the same code path as the launch so the two cannot drift: a
         preview that is assembled separately is a preview of nothing.
         """
+        a = self.adapter(game_id)
+        if hasattr(a, "preview_dedicated_launch"):
+            return a.preview_dedicated_launch(self, options)
+
         from .games.iw5 import gameconsole
 
         install, opts = self._dedicated_options(game_id, options)

@@ -351,7 +351,7 @@ OPERAND_REFERENCE = re.compile(rb"(?m)^/\* WEAPON_OPERANDS_[A-Za-z0-9_]+\r?\n")
 # a data block botnav.dll reads, and a stub. Its codec is botwarfare/tools/weaponblock.py at this sha.
 BLOCK_DECLARATION = "weapon-block.json"
 BLOCK_CODEC = "weapondata-block-v1"
-BLOCK_CODEC_SHA256 = "c00617798dc67d24aba4b45b9cf48ad48b002a2534e63bf45383600ac1d65583"
+BLOCK_CODEC_SHA256 = "7ac3274a4f4d254b2bbcdb881920cb4bb0e80f75d15a7d003e83f1b8ff8fc8af"
 BLOCK_REFERENCE = re.compile(rb"^/\* BOTCAL-LOGICAL 1\r?\n")
 
 

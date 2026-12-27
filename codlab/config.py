@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ _STEAM_LIBRARIES = [
 
 _GAME_DIRS = {
     "iw5": ["Call of Duty Modern Warfare 3", "Call of Duty  Modern Warfare 3"],
+    "t4": ["Call of Duty World at War"],
 }
 
 
@@ -163,6 +165,71 @@ def detect_storage(game_id: str) -> Path | None:
     return p if p.exists() else None
 
 
+_UNSAFE_NAME_CHARS = set('";\\')
+
+
+def sanitize_player_name(raw: Any, *, allow_unknown: bool = False) -> str:
+    """Clean a player name for safe Plutonium LAN launch flags (`+name` / `-name`).
+
+    Trims outer ASCII whitespace, rejects control chars (<0x20, 0x7F) and shell/console
+    injection chars (`"`, `;`, `\\`), caps cleanly to <=32 UTF-8 bytes without splitting
+    multi-byte sequences, and rejects default `"Unknown Soldier"` when auto-detecting.
+    """
+    text = str(raw or "").strip(" \t")
+    if not text:
+        return ""
+    for ch in text:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or ch in _UNSAFE_NAME_CHARS:
+            return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) > 32:
+        cut = 32
+        while cut > 0 and (encoded[cut] & 0xC0) == 0x80:
+            cut -= 1
+        text = encoded[:cut].decode("utf-8", errors="ignore").rstrip(" \t")
+    if not text:
+        return ""
+    if not allow_unknown and text.casefold() == "unknown soldier":
+        return ""
+    return text
+
+
+def _bwr_updater_prefs_path() -> Path:
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(local) / "BotWarfareReborn" / "updater.json"
+
+
+def _detect_bwr_player_name_with_mtime() -> tuple[str, float]:
+    """Read the last player name and file mtime from Bot Warfare Reborn's ``updater.json``.
+
+    Safe read-only disk fallback: never inspects Plutonium process command lines or
+    ``storage/demonware``. Returns ``("", 0.0)`` when absent, unreadable, or
+    ``"Unknown Soldier"``.
+    """
+    prefs = _bwr_updater_prefs_path()
+    try:
+        mtime = float(prefs.stat().st_mtime)
+        raw = json.loads(prefs.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "", 0.0
+    if not isinstance(raw, dict):
+        return "", 0.0
+    clean = sanitize_player_name(raw.get("last_player_name"), allow_unknown=False)
+    if not clean:
+        return "", 0.0
+    return clean, mtime
+
+
+def detect_bwr_player_name() -> str:
+    """Read the last player name persisted by Bot Warfare Reborn (`updater.json`), if any.
+
+    Safe read-only disk fallback: never inspects Plutonium process command lines or
+    `storage/demonware`. Returns `""` when absent, unreadable, or `"Unknown Soldier"`.
+    """
+    return _detect_bwr_player_name_with_mtime()[0]
+
+
 CRT_MODES = ("off", "scopes", "screen")
 
 
@@ -201,6 +268,9 @@ class Config:
     # never shipped: a default here would hard-code one machine's player into
     # everybody else's build.
     launcher_name: str = ""
+    # Epoch timestamp when ``launcher_name`` was last observed, so a fresher
+    # rename persisted in Bot Warfare Reborn's ``updater.json`` takes precedence.
+    launcher_name_ts: float = 0.0
     # Extra `+`/`-` arguments to put on every launch command line, as typed.
     # Kept verbatim rather than parsed so the field reads back the way it was
     # written; the launch splits it.
@@ -298,6 +368,20 @@ class Config:
             storage = Path(s["storage"]) if s.get("storage") else detect_storage(game_id)
             paths[game_id] = Paths(install=install, storage=storage)
 
+        raw_launcher_name = raw.get("launcherName", "")
+        raw_launcher_ts = raw.get("launcherNameTs")
+        launcher_name_ts = 0.0
+        if raw_launcher_ts is not None:
+            try:
+                launcher_name_ts = max(0.0, float(raw_launcher_ts))
+            except (TypeError, ValueError):
+                launcher_name_ts = 0.0
+        elif sanitize_player_name(raw_launcher_name, allow_unknown=False) and f.exists():
+            try:
+                launcher_name_ts = float(f.stat().st_mtime)
+            except OSError:
+                launcher_name_ts = 0.0
+
         cfg = cls(
             workspace=ws,
             paths=paths,
@@ -305,7 +389,8 @@ class Config:
             port=raw.get("port", 8770),
             open_browser=raw.get("openBrowser", True),
             player_name=raw.get("playerName", ""),
-            launcher_name=raw.get("launcherName", ""),
+            launcher_name=raw_launcher_name,
+            launcher_name_ts=launcher_name_ts,
             launch_args=raw.get("launchArgs", ""),
             show_unreleased_games=raw.get("showUnreleasedGames", False),
             prefer_core_patch=raw.get("preferCorePatch", False),
@@ -324,7 +409,7 @@ class Config:
     #: goes stale the moment they change what it was derived from, and nothing
     #: reads it back, so it would be a lie with no consequence -- which is the
     #: kind that survives longest.
-    _DERIVED_KEYS = ("effectiveName",)
+    _DERIVED_KEYS = ("effectiveName", "detectedName", "nameSource")
 
     def save(self) -> None:
         """Write the settings, unless the file already holds exactly them."""
@@ -344,27 +429,61 @@ class Config:
         atomic_write_bytes(f, payload)
 
     @property
+    def detected_name(self) -> str:
+        """Auto-detected player name from Bot Warfare Reborn's updater prefs, if present."""
+        return detect_bwr_player_name()
+
+    def _resolve_auto_name(self) -> tuple[str, str]:
+        """Resolve best non-typed name + source, preferring whichever record is fresher."""
+        launcher = sanitize_player_name(self.launcher_name, allow_unknown=False)
+        bwr, bwr_mtime = _detect_bwr_player_name_with_mtime()
+        if launcher and bwr:
+            if bwr_mtime > self.launcher_name_ts:
+                return bwr, "bwr"
+            return launcher, "launcher"
+        if launcher:
+            return launcher, "launcher"
+        if bwr:
+            return bwr, "bwr"
+        return "", "none"
+
+    @property
+    def auto_name(self) -> str:
+        """Best non-typed player name: fresher of console-learned name and BWR prefs."""
+        return self._resolve_auto_name()[0]
+
+    @property
+    def name_source(self) -> str:
+        """Where ``effective_name`` came from: ``typed``, ``launcher``, ``bwr``, or ``none``."""
+        if sanitize_player_name(self.player_name, allow_unknown=True):
+            return "typed"
+        return self._resolve_auto_name()[1]
+
+    @property
     def effective_name(self) -> str:
         """The name a launch from here would actually carry.
 
-        A name typed in the Game panel wins, because it was typed on purpose.
-        Otherwise the launcher's own name is used, if a running game has ever
-        revealed it. Both empty is a normal state and not an error: the launch
-        then omits ``+name`` entirely, which leaves the engine on whatever it
-        would have used by itself.
+        A name typed in Weapon Lab wins, because it was typed on purpose.
+        Otherwise a name learned from a running game's console or persisted by
+        Bot Warfare Reborn is used. Both empty is a normal state and not an error:
+        the launch then omits ``+name`` / ``-name`` entirely.
         """
-        return self.player_name or self.launcher_name
+        return sanitize_player_name(self.player_name, allow_unknown=True) or self.auto_name
 
     def note_launcher_name(self, name: str | None) -> bool:
-        """Remember a name observed on a running Plutonium process.
+        """Remember a valid player name observed from a running game (ignoring Unknown Soldier).
 
         Returns whether anything changed, so callers only pay for a write when
-        it is a new name.
+        it is a new name (or refreshes an entry shadowed by a newer BWR prefs file).
         """
-        clean = str(name or "").strip()
-        if not clean or clean == self.launcher_name:
+        clean = sanitize_player_name(name, allow_unknown=False)
+        if not clean:
+            return False
+        _, bwr_mtime = _detect_bwr_player_name_with_mtime()
+        if clean == self.launcher_name and self.launcher_name_ts >= bwr_mtime:
             return False
         self.launcher_name = clean
+        self.launcher_name_ts = time.time()
         self.save()
         return True
 
@@ -378,13 +497,15 @@ class Config:
         self.save()
 
     def as_json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "workspace": str(self.workspace),
             "protectInstall": self.protect_install,
             "port": self.port,
             "openBrowser": self.open_browser,
             "playerName": self.player_name,
             "launcherName": self.launcher_name,
+            "detectedName": self.detected_name,
+            "nameSource": self.name_source,
             "effectiveName": self.effective_name,
             "launchArgs": self.launch_args,
             "showUnreleasedGames": self.show_unreleased_games,
@@ -401,3 +522,6 @@ class Config:
                 for g, p in self.paths.items()
             },
         }
+        if self.launcher_name and self.launcher_name_ts > 0.0:
+            out["launcherNameTs"] = self.launcher_name_ts
+        return out

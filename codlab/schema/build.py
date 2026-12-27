@@ -179,33 +179,44 @@ CURATED: dict[str, dict[str, Any]] = {
                                    min=0, max=6000, step=25),
 
     # -- recoil: gun kick (visual weapon movement) -----------------------
-    # Cosmetic, all of it. Gun kick moves the weapon model within the frame; the
-    # shot direction is taken from the view angles, which gun kick never
-    # touches. A gun with violent gun kick and gentle view kick looks wild and
-    # shoots straight. None of these fields change the plotted pattern.
+    # Drives the weapon model's 5 ms spring-damper (BG_CalculateWeaponMovement_Recoil).
+    # From the hip this is purely visual; in MW3 while aiming down sights, the
+    # engine also rotates the bullet trace by the gun's own kick angles.
+    # Pitch sign is inverted relative to ViewKick: negative kicks the muzzle UP,
+    # positive dips the sights DOWN against the camera climb.
+    "gunMaxPitch": dict(label="Gun kick max pitch", units="deg", min=0, max=45, step=0.5,
+                        help="Hard vertical clamp (in degrees) on how far gun kick can pitch "
+                             "the weapon model up or down."),
+    "gunMaxYaw": dict(label="Gun kick max yaw", units="deg", min=0, max=45, step=0.5,
+                      help="Hard horizontal clamp (in degrees) on how far gun kick can swing "
+                           "the weapon model left or right."),
     "hipGunKickPitchMin": dict(label="Hip gun kick pitch min", units="deg", min=-90, max=90, step=1,
-                               help="Weakest vertical jolt of the weapon model when firing from "
-                                    "the hip. Cosmetic: gun kick shakes the gun on screen and "
-                                    "never moves where the bullets go."),
+                               help="One end of the vertical model kick from the hip (negative "
+                                    "kicks the muzzle up, positive dips it down). Cosmetic from "
+                                    "the hip: shakes the weapon model without moving hipfire shots."),
     "hipGunKickPitchMax": dict(label="Hip gun kick pitch max", units="deg", min=-90, max=90, step=1,
-                               help="Strongest vertical jolt of the weapon model from the hip. "
-                                    "Cosmetic: raise it for a gun that should feel punchy "
-                                    "without becoming harder to control."),
+                               help="Other end of the vertical model kick from the hip (negative "
+                                    "kicks up, positive dips down). Cosmetic from the hip."),
     "hipGunKickYawMin": dict(label="Hip gun kick yaw min", units="deg", min=-90, max=90, step=1,
-                             help="One end of the sideways jolt of the weapon model. Cosmetic."),
+                             help="One end of the sideways model kick from the hip (negative "
+                                  "kicks right, positive kicks left). Cosmetic from the hip."),
     "hipGunKickYawMax": dict(label="Hip gun kick yaw max", units="deg", min=-90, max=90, step=1,
-                             help="The other end of the sideways jolt of the model. Cosmetic."),
+                             help="Other end of the sideways model kick from the hip. Cosmetic."),
     "hipGunKickAccel": dict(label="Hip gun kick accel", min=0, max=5000, step=25,
-                            help="How sharply the weapon model snaps into the kick. Cosmetic."),
+                            help="Return spring strength pulling the weapon model back to centre "
+                                 "from the hip. Higher snaps back faster."),
     "hipGunKickSpeedMax": dict(label="Hip gun kick speed max", min=0, max=8000, step=50,
-                               help="Ceiling on how fast the model can move. Cosmetic."),
+                               help="Ceiling on how fast the weapon model can rotate (deg/s) "
+                                    "while firing from the hip."),
     "hipGunKickSpeedDecay": dict(label="Hip gun kick speed decay", min=0, max=200, step=1,
-                                 help="How quickly that movement bleeds off. Cosmetic."),
+                                 help="Viscous damping bleeding off gun-kick speed from the hip. "
+                                      "Higher feels stiffer and less bouncy."),
     "hipGunKickStaticDecay": dict(label="Hip gun kick static decay", min=0, max=200, step=1,
-                                  help="How quickly the model settles back to rest. Cosmetic."),
+                                  help="Constant friction slowing the weapon model back to rest "
+                                       "from the hip."),
     # Filed under GunKick names, but BG_WeaponFireRecoil scales the view kick
     # and the gun kick with the one value -- so despite the name this is the
-    # only field outside ViewKick* that moves where a bullet goes.
+    # only field outside ViewKick* that moves where a bullet goes from the hip.
     "hipGunKickReducedKickBullets": dict(label="Hip reduced-kick bullets", min=0, max=30, step=1,
                                          help="The first N rounds of a magazine kick at the "
                                               "reduced percentage below. Despite the GunKick "
@@ -216,22 +227,27 @@ CURATED: dict[str, dict[str, Any]] = {
                                               "of normal. 50 means the opening shots are half "
                                               "as violent, view kick and gun kick alike."),
     "adsGunKickPitchMin": dict(label="ADS gun kick pitch min", units="deg", min=-90, max=90, step=1,
-                               help="Weakest vertical jolt of the weapon model while aiming. "
-                                    "Cosmetic: it does not move your point of aim."),
+                               help="One end of the vertical sight/model kick while aiming "
+                                    "(negative kicks the muzzle up, positive dips it down against "
+                                    "camera climb). In MW3, aimed shots also follow leftover gun kick."),
     "adsGunKickPitchMax": dict(label="ADS gun kick pitch max", units="deg", min=-90, max=90, step=1,
-                               help="Strongest vertical jolt of the model while aiming. Cosmetic."),
+                               help="Other end of the vertical sight/model kick while aiming "
+                                    "(negative kicks up, positive dips down)."),
     "adsGunKickYawMin": dict(label="ADS gun kick yaw min", units="deg", min=-90, max=90, step=1,
-                             help="One end of the sideways jolt while aiming. Cosmetic."),
+                             help="One end of the sideways sight/model kick while aiming "
+                                  "(negative kicks right, positive kicks left)."),
     "adsGunKickYawMax": dict(label="ADS gun kick yaw max", units="deg", min=-90, max=90, step=1,
-                             help="The other end of the sideways jolt while aiming. Cosmetic."),
+                             help="Other end of the sideways sight/model kick while aiming."),
     "adsGunKickAccel": dict(label="ADS gun kick accel", min=0, max=5000, step=25,
-                            help="How sharply the model snaps into the kick while aiming. Cosmetic."),
+                            help="Return spring strength pulling the sights back to centre while "
+                                 "aiming. Higher snaps back faster."),
     "adsGunKickSpeedMax": dict(label="ADS gun kick speed max", min=0, max=8000, step=50,
-                               help="Ceiling on model movement speed while aiming. Cosmetic."),
+                               help="Ceiling on sight/model rotation speed (deg/s) while aiming."),
     "adsGunKickSpeedDecay": dict(label="ADS gun kick speed decay", min=0, max=200, step=1,
-                                 help="How quickly that movement bleeds off while aiming. Cosmetic."),
+                                 help="Viscous damping bleeding off sight kick speed while aiming. "
+                                      "Higher feels stiffer and less bouncy."),
     "adsGunKickStaticDecay": dict(label="ADS gun kick static decay", min=0, max=200, step=1,
-                                  help="How quickly the model settles back while aiming. Cosmetic."),
+                                  help="Constant friction slowing the sights back to rest while aiming."),
     "adsGunKickReducedKickBullets": dict(label="ADS reduced-kick bullets", min=0, max=30, step=1,
                                          help="First N rounds of a magazine at reduced kick "
                                               "while aiming. Despite the GunKick name it scales "
@@ -241,6 +257,10 @@ CURATED: dict[str, dict[str, Any]] = {
                                          help="What those opening rounds kick at while aiming, "
                                               "as a percentage of normal. Applies to view kick and gun "
                                               "kick alike."),
+    "adsFireAnim": dict(label="ADS fire animation", group="recoil",
+                        help="Viewmodel animation played on each aimed shot. Drives built-in "
+                             "ADS visual kick; reinstate this gun's stock animation, swap with "
+                             "another gun's, or use idle/empty to flatten it."),
 
     # -- spread ----------------------------------------------------------
     "hipSpreadStandMin": dict(label="Hip spread standing (min)", units="deg",
@@ -332,6 +352,21 @@ CURATED: dict[str, dict[str, Any]] = {
     "aimAssistRange": dict(label="Aim assist range", units="units", min=0, max=5000, step=50),
     "aimAssistRangeAds": dict(label="Aim assist range (ADS)", units="units", min=0, max=5000, step=50),
     "enemyCrosshairRange": dict(label="Enemy crosshair range", units="units", min=0, max=5000, step=50),
+
+    # -- World at War overheat / bipod / melee -----------------------------
+    "overheatWeapon": dict(label="Uses overheat gauge",
+                           help="Weapon overheats instead of reloading magazines (e.g. M2 Flamethrower)."),
+    "overheatRate": dict(label="Overheat rate", units="/s", min=0, max=200, step=1, lower_is_better=True),
+    "cooldownRate": dict(label="Cooldown rate", units="/s", min=0, max=200, step=1),
+    "overheatEndVal": dict(label="Overheat resume threshold", min=0, max=100, step=1, lower_is_better=True),
+    "coolWhileFiring": dict(label="Cools while firing"),
+    "deployTime": dict(label="Bipod deploy time", units="s", min=0, max=5, step=0.05, lower_is_better=True),
+    "breakdownTime": dict(label="Bipod breakdown time", units="s", min=0, max=5, step=0.05, lower_is_better=True),
+    "reloadEmptyAddTime": dict(label="Empty reload add time", units="s", min=0, max=5, step=0.05, lower_is_better=True),
+    "mountableWeapon": dict(label="Bipod mountable"),
+    "bayonet": dict(label="Has bayonet"),
+    "damageDuration": dict(label="Burn damage duration", units="ms", min=0, max=5000, step=50),
+    "damageInterval": dict(label="Burn damage interval", units="ms", min=0, max=2000, step=50, lower_is_better=True),
 }
 
 # Fields that are per-variant assets: they legitimately differ between
@@ -399,6 +434,8 @@ def build(game_id: str, csv_name: str, display: str) -> dict[str, Any]:
             spec["step"] = cur.get("step")
             spec["lowerIsBetter"] = cur.get("lower_is_better", False)
             spec["preferOp"] = cur.get("prefer_op", "add")
+            if "group" in cur:
+                spec["group"] = cur["group"]
             spec["gameplay"] = True
         if name in PER_VARIANT:
             spec["gameplay"] = False
@@ -418,6 +455,7 @@ def build(game_id: str, csv_name: str, display: str) -> dict[str, Any]:
 def main() -> None:
     for game_id, csv_name, display in (
         ("iw5", "weapon_fields_iw5.csv", "Modern Warfare 3"),
+        ("t4", "weapon_fields_t4.csv", "World at War"),
     ):
         data = build(game_id, csv_name, display)
         out = HERE / f"{game_id}_fields.json"
