@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .app import App, SessionError
@@ -659,7 +659,8 @@ def create_app(workspace: str | Path) -> FastAPI:
 
     @api.get("/api/game/settings")
     def game_settings(game: str | None = None) -> Any:
-        """Read the user's FOV and mouse sensitivity from players/config_mp.cfg."""
+        """Read the user's FOV and mouse sensitivity from config_mp.cfg (IW5 & WaW/T4)."""
+        import os as _os
         import re as _re
         g = str(game or (app_state.project.game if app_state.project is not None else "iw5"))
         out: dict[str, Any] = {
@@ -668,17 +669,68 @@ def create_app(workspace: str | Path) -> FastAPI:
             "sensitivity": 5.0, "m_yaw": 0.022, "m_pitch": 0.022,
         }
         paths = app_state.config.paths.get(g)
-        if not paths:
-            return out
-        candidates = []
-        for base in (paths.storage, paths.install):
-            if not base:
-                continue
-            bp = Path(base)
+
+        def _profile_cfgs(base_dir: Path) -> list[Path]:
+            players = base_dir / "players"
+            profiles_root = players / "profiles"
+            if not profiles_root.is_dir():
+                return []
+            profile_dirs: list[Path] = []
+            active_txt = players / "active.txt"
+            if active_txt.is_file():
+                try:
+                    active_name = active_txt.read_text("utf-8", errors="replace").strip()
+                    if active_name and (profiles_root / active_name).is_dir():
+                        profile_dirs.append(profiles_root / active_name)
+                except OSError:
+                    pass
+            if not profile_dirs:
+                try:
+                    profile_dirs = [p for p in sorted(profiles_root.iterdir()) if p.is_dir()]
+                except OSError:
+                    profile_dirs = []
+            mp_hits: list[Path] = []
+            sp_hits: list[Path] = []
+            for pdir in profile_dirs:
+                root_mp = pdir / "config_mp.cfg"
+                if root_mp.is_file():
+                    mp_hits.append(root_mp)
+                mods_dir = pdir / "mods"
+                if mods_dir.is_dir():
+                    try:
+                        for mdir in sorted(mods_dir.iterdir()):
+                            if not mdir.is_dir():
+                                continue
+                            mcfg = mdir / "config_mp.cfg"
+                            if mcfg.is_file():
+                                mp_hits.append(mcfg)
+                    except OSError:
+                        pass
+                root_sp = pdir / "config.cfg"
+                if root_sp.is_file():
+                    sp_hits.append(root_sp)
+            hits = mp_hits or sp_hits
+            if len(hits) > 1:
+                # Prefer whichever config_mp.cfg the game wrote most recently
+                # (e.g. an active fs_game mod profile such as mods/mp_bwr).
+                hits.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return hits
+
+        candidates: list[Path] = []
+        bases: list[Path] = []
+        if paths:
+            for base in (paths.storage, paths.install):
+                if base:
+                    bases.append(Path(base))
+        for bp in bases:
             for rel in ("players/config_mp.cfg", "players2/config_mp.cfg", "players/config.cfg"):
                 cand = bp / rel
                 if cand.is_file():
                     candidates.append(cand)
+            candidates.extend(_profile_cfgs(bp))
+        if not candidates and g == "t4":
+            local = _os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            candidates.extend(_profile_cfgs(Path(local) / "Activision" / "CoDWaW"))
         if not candidates:
             return out
         cfg = candidates[0]
@@ -694,7 +746,7 @@ def create_app(workspace: str | Path) -> FastAPI:
             "m_pitch": (0.005, 0.1),
         }
         for key, (lo, hi) in bounds.items():
-            m = _re.search(rf'(?im)^\s*seta?\s+{key}\s+"([^"]+)"', txt)
+            m = _re.search(rf'(?im)^\s*seta?\s+{key}\s+"?([^\s"]+)"?', txt)
             if m:
                 try:
                     val = float(m.group(1))
@@ -787,6 +839,50 @@ def create_app(workspace: str | Path) -> FastAPI:
     def import_stock(body: dict = Body(...)) -> Any:
         w = app_state.import_stock(body["game"], force=body.get("force", False))
         return {"count": len(w), "weapons": sorted(w)}
+
+    # -- local field radio (Ordnance Desk theme; reads user's own game IWDs) ---
+
+    @api.get("/api/radio/{game_id}/stations")
+    def radio_stations(game_id: str) -> Any:
+        if game_id != "t4":
+            return {"game": game_id, "available": False, "stations": []}
+        try:
+            from .games.t4 import radio as t4_radio
+        except ImportError:
+            return {"game": game_id, "available": False, "stations": []}
+        paths = app_state.config.paths.get("t4")
+        install = paths.install if paths else None
+        stations = t4_radio.list_stations(install)
+        return {
+            "game": "t4",
+            "available": any(s["available"] for s in stations),
+            "stations": stations,
+        }
+
+    @api.get("/api/radio/{game_id}/stream/{station_id}")
+    def radio_stream(game_id: str, station_id: str) -> Any:
+        if game_id != "t4":
+            raise HTTPException(404, f"No field radio stations for {game_id!r}")
+        try:
+            from .games.t4 import radio as t4_radio
+        except ImportError as exc:
+            raise HTTPException(404, f"No field radio stations for {game_id!r}") from exc
+        paths = app_state.config.paths.get("t4")
+        install = paths.install if paths else None
+        if not install or not install.is_dir():
+            raise HTTPException(404, "World at War install folder is not configured")
+        cache_dir = app_state.adapter("t4").cache_dir
+        try:
+            wav_path = t4_radio.ensure_station_wav(install, cache_dir, station_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return FileResponse(
+            wav_path,
+            media_type="audio/wav",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     # -- static ----------------------------------------------------------------
 

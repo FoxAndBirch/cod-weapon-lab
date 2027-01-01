@@ -195,7 +195,22 @@
    * Charts read their colours when they draw rather than from CSS, so they are
    * drawn again; everything else follows the attribute by itself.
    */
-  const THEMES = ['fieldunit', 'acid'];
+  const THEMES = window.OrdnanceFx ? ['fieldunit', 'acid', 'ordnance'] : ['fieldunit', 'acid'];
+  function ordCtx() {
+    const s = S.session || {};
+    const n = S.changeCounts ? S.changeCounts.session : 0;
+    return {
+      weapon: S.weapon,
+      composed: S.composed,
+      attachments: S.attachments || [],
+      dirty: !!(n || s.dirty),
+      view: S.view,
+      game: S.game,
+    };
+  }
+  function syncOrdnance() {
+    if (window.OrdnanceFx) window.OrdnanceFx.sync(ordCtx());
+  }
   function applyTheme(name) {
     const t = THEMES.includes(name) ? name : 'fieldunit';
     hideHoverTip();
@@ -216,6 +231,7 @@
     acidFrame();
     acidMotions();
     try { paintAcidPicker(); } catch (e) { /* no bar yet */ }
+    try { syncOrdnance(); } catch (e) { /* ordnance fx optional */ }
     try { scheduleStatsCharts(0); } catch (e) { /* nothing drawn yet */ }
     // The edited gun's colour is theme-dependent and part of each analysis's
     // cache key, so the Graphs tab asks again rather than repainting orange.
@@ -657,7 +673,7 @@
       // Field Unit: the lamp already says "installed", so the readout is the
       // mod and version, uncapped, so the name reads whole; the version's
       // label rides in the tooltip. Classic keeps its capped sentence.
-      f.textContent = isFieldUnit() || isAcid()
+      f.textContent = isFieldUnit() || isAcid() || isOrdnance()
         ? `${g.installed.modName || g.installed.modId || 'a deleted mod'} v${g.installed.version}`
         : full;
       // Acid prints "Installed" and the route over the name (acid.css): a mod
@@ -693,6 +709,7 @@
     for (const m of S.mods) sel.append(new Option(m.name, m.id));
     sel.value = open ? S.session.modId : '';
     paintAcidPicker();
+    syncOrdnance();
   }
 
   /** Before another mod or version replaces the open session: if it holds
@@ -822,6 +839,7 @@
     paintStatusBar();
     paintLedger();
     if (mv.kind === 'hero') paintHeroText();
+    syncOrdnance();
   }
 
   function renderSessionChrome() {
@@ -868,6 +886,7 @@
       vs.append(new Option('-', ''));
     }
     paintAcidPicker();
+    syncOrdnance();
   }
 
   async function loadWeapons() {
@@ -998,6 +1017,7 @@
       g.append(head, items);
       root.append(g);
     }
+    if (window.OrdnanceFx) window.OrdnanceFx.positionClip();
   }
 
   /** Acid's spine prints the tracklist's size in its head and a catalogue
@@ -1149,6 +1169,7 @@
     }
     paintModelView();
     paintRail();
+    syncOrdnance();
   }
 
   /* ── the model view: Field Unit's scope, Acid's drawing ──────────
@@ -1163,66 +1184,7 @@
      says so and polls. Built only in those two looks and removed when they
      are left, as the front panel is. */
 
-  const mv = { kind: '', root: null, gl: null, plan: null, planFor: '', seq: 0, timer: 0, meshes: new Map(), hero: null, firing: false, fireSeq: 0, fireBtn: null };
-
-  function syncModelFireButtons() {
-    if (!mv.fireBtn) return;
-    const on = !!mv.firing;
-    mv.fireBtn.classList.toggle('is-on', on);
-    mv.fireBtn.setAttribute('aria-pressed', String(on));
-    mv.fireBtn.textContent = mv.kind === 'hero'
-      ? (on ? 'STOP FIRE //' : 'TEST FIRE //')
-      : (on ? 'Stop fire' : 'Test fire');
-  }
-
-  /** Fetch a fresh single burst for the open weapon and drive the 3D WebGL
-   *  model with its exact 5 ms view-kick + gun-kick trace. */
-  async function syncModelFire(resume) {
-    if (!mv.firing || !mv.gl || !S.weapon || !S.composed) {
-      if (mv.gl && mv.gl.stopFire) mv.gl.stopFire();
-      return;
-    }
-    const seq = ++mv.fireSeq;
-    const o = S.chartOpts.recoil;
-    const target = {
-      weapon: S.weapon.name,
-      attachments: S.attachments.slice(),
-      proficiencies: (S.profs || []).slice(),
-      label: S.composed.name || S.weapon.name,
-      dualWield: !!(S.chartOpts.shared && S.chartOpts.shared.dualWield),
-      oneHandOnly: !!(S.chartOpts.shared && S.chartOpts.shared.oneHandOnly),
-    };
-    try {
-      const r = await post('/analysis/burst', {
-        targets: [target],
-        shots: Math.min(30, Math.max(5, o.shots || 15)),
-        useMagSize: o.useMagSize !== false,
-        mode: o.mode || 'ads',
-        channel: S.chartOpts.sight.channel || 'combined',
-        burstSeed: o.lockBurst ? o.burstSeed : Math.floor(Math.random() * 1e9),
-      });
-      if (seq !== mv.fireSeq || !mv.firing || !mv.gl) return;
-      const b = r.series && r.series[0] && r.series[0].burst;
-      if (!b || !b.trace || !b.trace.length) return;
-      mv.gl.setFire({
-        trace: b.trace,
-        shots: (b.points || []).map((p) => p.t),
-        cycle: ((b.traceDurationMs || (b.durationMs + 500)) / 1000) + 0.35,
-        channel: S.chartOpts.sight.channel || 'combined',
-        loop: true,
-        resume: !!resume,
-      });
-    } catch (e) {
-      console.warn('model fire:', e);
-    }
-  }
-
-  const toggleModelFire = guard(async () => {
-    mv.firing = !mv.firing;
-    syncModelFireButtons();
-    if (mv.firing) await syncModelFire(false);
-    else if (mv.gl && mv.gl.stopFire) mv.gl.stopFire();
-  });
+  const mv = { kind: '', root: null, gl: null, plan: null, planFor: '', seq: 0, timer: 0, meshes: new Map(), hero: null };
 
   function modelMesh(model) {
     if (!mv.meshes.has(model)) {
@@ -1251,16 +1213,10 @@
     const fig = el('figure', 'chart-card fu-modelscope');
     fig.id = 'fuModelScope';
     const cap = el('figcaption', null, 'Model');
-    const fireBtn = el('button', 'btn btn-ghost btn-sm fu-modelscope-fire', 'Test fire');
-    fireBtn.type = 'button';
-    fireBtn.title = 'Fire a live simulated burst on the 3D weapon model (uses current stats & attachments)';
-    fireBtn.onclick = toggleModelFire;
-    mv.fireBtn = fireBtn;
-    cap.append(el('span', 'cap-note fu-modelscope-note'), fireBtn, el('span', 'fu-modelscope-hint', 'drag to turn'));
+    cap.append(el('span', 'cap-note fu-modelscope-note'), el('span', 'fu-modelscope-hint', 'drag to turn'));
     const canvas = el('canvas');
     canvas.setAttribute('role', 'img');
     fig.append(cap, canvas, modelMessage());
-    syncModelFireButtons();
     // Its place is the front panel's knob row, and frontPanel moves it into
     // every panel it builds. Built before there is one (a gun opened on
     // another tab), it waits unattached for the first.
@@ -1433,14 +1389,8 @@
       block.append(el('dt', null, k), dd);
       cells[k] = dd;
     }
-    const fireBtn = el('button', 'ac-hero-fire', 'TEST FIRE //');
-    fireBtn.type = 'button';
-    fireBtn.title = 'Fire a live simulated burst on the 3D weapon model (uses current stats & attachments)';
-    fireBtn.onclick = toggleModelFire;
-    mv.fireBtn = fireBtn;
-    syncModelFireButtons();
     root.append(file, name, skel, under, back, stage, front, svg, dimText, red, bracket, plate,
-                fireBtn, ...callouts.values(), block, prof, modelMessage());
+                ...callouts.values(), block, prof, modelMessage());
     $('#attachbar').before(root);
     root.classList.toggle('is-side', root.clientWidth >= HERO_SIDE_MIN);
     markContent();
@@ -2420,7 +2370,7 @@
     if (mv.hero && mv.hero.ro) mv.hero.ro.disconnect();
     if (mv.gl) mv.gl.destroy();
     if (mv.root) mv.root.remove();
-    Object.assign(mv, { kind: '', root: null, gl: null, plan: null, planFor: '', hero: null, firing: false, fireBtn: null });
+    Object.assign(mv, { kind: '', root: null, gl: null, plan: null, planFor: '', hero: null });
     markContent();
   }
 
@@ -2441,13 +2391,12 @@
 
   /** Called from renderHeader: on a new weapon, new attachments, a theme change. */
   async function paintModelView() {
-    const kind = !S.weapon || S.game !== 'iw5' ? '' : isFieldUnit() ? 'scope' : isAcid() ? 'hero' : '';
+    const kind = !S.weapon || (S.game !== 'iw5' && S.game !== 't4') ? '' : isFieldUnit() ? 'scope' : isAcid() ? 'hero' : '';
     if (kind !== mv.kind) {
       dropModelView();
       if (!kind) return;
       const built = kind === 'scope' ? buildScope() : buildHero();
       Object.assign(mv, { kind, root: built.root });
-      syncModelFireButtons();
       try {
         mv.gl = window.ModelScope ? new window.ModelScope(built.canvas, built.opts) : null;
       } catch (e) {
@@ -2463,7 +2412,8 @@
     if (!mv.gl) return;
     const seq = ++mv.seq;
     const name = S.weapon.name;
-    const planKey = `${S.game}:${name}`;
+    const vname = S.game === 't4' && S.composed && S.composed.name && S.composed.name !== name ? S.composed.name : '';
+    const planKey = `${S.game}:${name}:${vname}`;
     if (mv.planFor !== planKey) {
       clearTimeout(mv.timer);
       // A gun already on the scope goes out through the waves now, and they
@@ -2471,7 +2421,8 @@
       if (mv.planFor && mv.gl.beginSwitch) mv.gl.beginSwitch();
       let plan;
       try {
-        plan = await api('/weaponart/' + S.game + '/weapon/' + encodeURIComponent(name));
+        const vq = vname ? '?variant=' + encodeURIComponent(vname) : '';
+        plan = await api('/weaponart/' + S.game + '/weapon/' + encodeURIComponent(name) + vq);
       } catch (e) {
         if (seq === mv.seq) { mv.gl.setModel(null); modelSay('No signal', e.message); }
         return;
@@ -2529,7 +2480,6 @@
     // The scope lights the layer an edit lands in; the rest is ghost trace.
     const t = kind === 'scope' ? currentTarget() : null;
     mv.gl.setFocus(t && t.kind === 'attachment' ? t.token : null);
-    if (mv.firing) syncModelFire(true);
   }
 
   /* ── Acid: the instrument rail ─────────────────────────────────
@@ -3610,6 +3560,7 @@
     updateConflictBox();
     renderDataGap();
     scheduleStatsCharts();
+    syncOrdnance();
   }
 
   /** The part of an attachment that no one gun owns, said out loud and
@@ -4382,8 +4333,9 @@
 
   const isFieldUnit = () => document.documentElement.dataset.theme === 'fieldunit';
   const isAcid = () => document.documentElement.dataset.theme === 'acid';
+  const isOrdnance = () => document.documentElement.dataset.theme === 'ordnance';
   /** The looks that put an instrument on every row: a lamp and a fader. */
-  const hasInstruments = () => isFieldUnit() || isAcid();
+  const hasInstruments = () => isFieldUnit() || isAcid() || isOrdnance();
 
   //: One game unit is one inch (codlab/ballistics/units.py).
   const metres = (u) => (Number(u) / 39.3700787).toFixed(1) + ' m';
@@ -5544,7 +5496,7 @@
     const sub = $('#appFrameSub');
     if (!sub) return;
     const game = (S.games || []).find((g) => g.id === S.game);
-    const look = isFieldUnit() ? 'Field Unit' : '';
+    const look = isFieldUnit() ? 'Field Unit' : isOrdnance() ? 'Ordnance Desk' : '';
     sub.textContent = [look, game ? game.display : '']
       .filter(Boolean).join(' · ');
   }
@@ -5628,7 +5580,7 @@
     hoverTip = { owner, node: null, timer: 0 };
     hoverTip.timer = setTimeout(() => {
       if (!hoverTip || hoverTip.owner !== owner || !owner.isConnected) return;
-      const node = el('div', isFieldUnit() ? 'tape-note fu-tip' : 'ac-tip');
+      const node = el('div', isFieldUnit() ? 'tape-note fu-tip' : isOrdnance() ? 'ord-tip' : 'ac-tip');
       node.setAttribute('role', 'tooltip');
       node.append(el('p', '', text));
       if ('popover' in node) node.popover = 'manual';
@@ -5647,7 +5599,7 @@
   function wireHoverTips() {
     const ownerOf = (t) => (t instanceof Element ? t.closest('[title], [data-help-title]') : null);
     document.addEventListener('mouseover', (e) => {
-      if (!isFieldUnit() && !isAcid()) return;
+      if (!isFieldUnit() && !isAcid() && !isOrdnance()) return;
       const owner = ownerOf(e.target);
       if (hoverTip && owner === hoverTip.owner) return;
       if (!owner || !owner.hasAttribute('title')) { hideHoverTip(); return; }
@@ -5657,7 +5609,7 @@
       if (hoverTip && !(e.relatedTarget instanceof Node && hoverTip.owner.contains(e.relatedTarget))) hideHoverTip();
     });
     document.addEventListener('focusin', (e) => {
-      if ((!isFieldUnit() && !isAcid()) || !(e.target instanceof Element) || !e.target.matches(':focus-visible')) return;
+      if ((!isFieldUnit() && !isAcid() && !isOrdnance()) || !(e.target instanceof Element) || !e.target.matches(':focus-visible')) return;
       if (e.target.hasAttribute('title')) showHoverTip(e.target);
     });
     document.addEventListener('focusout', () => hideHoverTip());
@@ -6973,7 +6925,8 @@
       if (fovEl) {
         const eff = Math.round(fov * sc);
         fovEl.textContent = `${sc.toFixed(2)} (${eff}°)`;
-        fovEl.title = (cfg.found ? `From ${cfg.path}\n` : 'Default MW3 settings\n')
+        const gameLabel = g === 't4' ? 'World at War' : 'MW3';
+        fovEl.title = (cfg.found ? `From ${cfg.path}\n` : `Default ${gameLabel} settings\n`)
           + `cg_fov ${fov} · cg_fovScale ${sc} · sensitivity ${cfg.sensitivity} · m_yaw ${cfg.m_yaw}`;
       }
     } catch (_e) {
@@ -6982,10 +6935,43 @@
     return S.gameSettings;
   }
 
+  function syncRangeStance() {
+    const cur = S.range ? S.range.stance : 'stand';
+    const blocksProne = !!(S.range && S.range.stats && S.range.stats.blocksProne);
+    for (const [id, st] of [['#btnRangeStand', 'stand'], ['#btnRangeCrouch', 'crouch'], ['#btnRangeProne', 'prone']]) {
+      const b = $(id);
+      if (!b) continue;
+      const on = cur === st;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (st === 'prone') {
+        b.disabled = blocksProne;
+        b.title = blocksProne
+          ? 'Blocked by this weapon (blocksProne)'
+          : 'Prone (Z or Ctrl) — tightest hip spread, lowest sway & eye height';
+      }
+    }
+  }
+
+  function syncRangeWallDist(dist) {
+    const d = Math.round(Number(dist) || 12);
+    const sl = $('#rangeWallDist');
+    if (sl && String(sl.value) !== String(d)) sl.value = String(d);
+    const val = $('#rangeWallDistVal');
+    if (val) val.textContent = `${d}m`;
+  }
+
   function renderRange() {
     const cv = $('#rangeCanvas');
     if (!cv || !window.ShootingRange || !S.weapon || !S.composed) return;
-    if (!S.range) S.range = new window.ShootingRange(cv);
+    if (!S.range) {
+      S.range = new window.ShootingRange(cv, {
+        onStanceChange: () => syncRangeStance(),
+        onWallDistChange: (d) => syncRangeWallDist(d),
+      });
+      const wsl = $('#rangeWallDist');
+      if (wsl) S.range.setWallDistance(parseFloat(wsl.value) || 12);
+    }
     if (S.gameSettings) S.range.setGameSettings(S.gameSettings);
     ensureGameSettings();
     syncSightButtons();
@@ -6997,12 +6983,15 @@
     const label = (S.weapon.display || S.weapon.name) + (bits.length ? ' + ' + bits.join(' + ') : '');
     S.range.setWeapon({
       weapon: S.weapon.name,
+      category: S.weapon.category || '',
       label,
       stats: S.composed.stats,
-      silenced: S.attachments.some((t) => t === 'silencer' || t.startsWith('silencer')),
+      silenced: S.attachments.some((t) => t.startsWith('silence')),
       model3d,
       figure: sightFigure(),
     });
+    syncRangeStance();
+    syncRangeWallDist(S.range.wall.dist);
     S.range.start();
   }
 
@@ -9107,7 +9096,7 @@
   function getSwappedFireAnim(animName) {
     const nm = String(animName || '').trim().toLowerCase();
     const gameId = (S.session && S.session.game) || S.game || '';
-    if (!nm || gameId !== 'iw5') return null;
+    if (!nm || (gameId !== 'iw5' && gameId !== 't4')) return null;
     const key = `${gameId}:${nm}`;
     const hit = sightFireAnims.get(key);
     if (hit) return hit.anim || null;
@@ -9138,18 +9127,22 @@
     let hipAnim = asset.hipFireAnim;
     if ('adsFireAnim' in stats) {
       const nm = String(stats.adsFireAnim || '').trim().toLowerCase();
-      if (!nm || nm.includes('idle')) adsAnim = FLAT_FIRE_ANIM;
-      else if (asset.adsFireAnimName && nm !== asset.adsFireAnimName) {
+      if (!nm || (asset.idleAnimName && nm === asset.idleAnimName)) {
+        adsAnim = FLAT_FIRE_ANIM;
+      } else if (nm !== (asset.adsFireAnimName || '')) {
         const swapped = getSwappedFireAnim(nm);
         if (swapped) adsAnim = swapped;
+        else if (nm.includes('idle')) adsAnim = FLAT_FIRE_ANIM;
       }
     }
     if ('fireAnim' in stats) {
       const nm = String(stats.fireAnim || '').trim().toLowerCase();
-      if (!nm || nm.includes('idle')) hipAnim = FLAT_FIRE_ANIM;
-      else if (asset.hipFireAnimName && nm !== asset.hipFireAnimName) {
+      if (!nm || (asset.idleAnimName && nm === asset.idleAnimName)) {
+        hipAnim = FLAT_FIRE_ANIM;
+      } else if (nm !== (asset.hipFireAnimName || '')) {
         const swapped = getSwappedFireAnim(nm);
         if (swapped) hipAnim = swapped;
+        else if (nm.includes('idle')) hipAnim = FLAT_FIRE_ANIM;
       }
     }
     if (adsAnim === asset.adsFireAnim && hipAnim === asset.hipFireAnim) return asset;
@@ -9157,22 +9150,43 @@
   }
 
   function getSightModel(weaponName, attachments, reticleMode) {
-    if (!weaponName || S.game !== 'iw5') return null;
+    if (!weaponName || (S.game !== 'iw5' && S.game !== 't4')) return null;
     const mode = reticleMode === 'reddot3d' ? 'reddot3d' : 'irons3d';
     const atts = (attachments || []).slice().sort();
-    const key = `${S.game}:${weaponName}:${mode}:${atts.join(',')}`;
+    const isT4 = S.game === 't4';
+    // T4 attachments are baked into the gun's viewmodel and controlled per
+    // variant via hideTags + variant adsUpAnim, so pass the active attachment
+    // token as ?variant=... (honouring any selected attachment in the bar, or
+    // falling back to Aperture Sight when toggling 3D aperture on a bare gun).
+    let t4Variant = '';
+    if (isT4) {
+      if (atts.length > 0) {
+        t4Variant = atts[0];
+      } else if (mode === 'reddot3d' && S.weapon && S.weapon.name === weaponName
+          && (S.weapon.attachments || []).includes('aperture')) {
+        t4Variant = 'aperture';
+      }
+    }
+    const key = isT4
+      ? `${S.game}:${weaponName}:v:${t4Variant}`
+      : `${S.game}:${weaponName}:${mode}:${atts.join(',')}`;
     const hit = sightModels.get(key);
     if (hit) return hit.asset || null;
     const entry = { loading: true, asset: null };
     sightModels.set(key, entry);
     (async () => {
       try {
-        const plan = await api('/weaponart/' + S.game + '/weapon/' + encodeURIComponent(weaponName));
+        const vq = t4Variant ? '?variant=' + encodeURIComponent(t4Variant) : '';
+        const plan = await api('/weaponart/' + S.game + '/weapon/' + encodeURIComponent(weaponName) + vq);
         if (plan.state !== 'ready' || !plan.mesh) {
           entry.loading = false;
           if (plan.state === 'extracting') {
             sightModels.delete(key);
-            setTimeout(() => repaintCharts(), 1500);
+            sightFireAnims.clear();
+            setTimeout(() => {
+              repaintCharts();
+              if (S.tab === 'range' && S.range && S.weapon && S.weapon.name === weaponName) renderRange();
+            }, 1500);
           }
           return;
         }
@@ -9180,21 +9194,29 @@
         const baseModel = plan.viewModel || plan.model || weaponName;
         const attMap = plan.viewMesh ? (plan.viewAttachments || {}) : (plan.attachments || {});
         const reflexTok = Object.keys(attMap).find((t) => attMap[t] && attMap[t].tag === 'tag_red_dot');
-        sightRedDotAvail.set(`${S.game}:${weaponName}`, !!reflexTok);
+        if (isT4) {
+          const hasAp = !!(S.weapon && S.weapon.name === weaponName
+            && (S.weapon.attachments || []).includes('aperture'));
+          sightRedDotAvail.set(`${S.game}:${weaponName}`, hasAp);
+        } else {
+          sightRedDotAvail.set(`${S.game}:${weaponName}`, !!reflexTok);
+        }
 
         const mesh = Object.assign({ name: baseModel }, baseMesh);
         let tokens = atts.filter((t) => attMap[t]);
-        if (mode === 'reddot3d' && reflexTok) {
-          // Force the gun's 3D red dot onto tag_red_dot (replacing any other optic).
-          tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
-          tokens.push(reflexTok);
-        } else if (mode === 'irons3d') {
-          // Pure 3D iron sights: drop optic mounts while keeping silencers/underbarrels.
-          tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
+        if (!isT4) {
+          if (mode === 'reddot3d' && reflexTok) {
+            // Force the gun's 3D red dot onto tag_red_dot (replacing any other optic).
+            tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
+            tokens.push(reflexTok);
+          } else if (mode === 'irons3d') {
+            // Pure 3D iron sights: drop optic mounts while keeping silencers/underbarrels.
+            tokens = tokens.filter((t) => !SIGHT_OPTIC_TAGS.has(attMap[t].tag));
+          }
         }
 
         const mounts = [];
-        let hasOptic = false;
+        let hasOptic = !!plan.opticKind;
         for (const t of tokens) {
           const info = attMap[t];
           try {
@@ -9206,17 +9228,29 @@
           } catch (e) { /* skip missing attachment mesh */ }
         }
         entry.asset = {
-          mesh, mounts, hasOptic, hasRedDot: !!reflexTok,
+          mesh, mounts, hasOptic, hasRedDot: isT4 ? (plan.opticKind === 'aperture') : !!reflexTok,
+          hideTags: plan.hideTags || null,
+          exactAdsPose: !!plan.exactAdsPose,
+          opticKind: plan.opticKind || null,
+          opticBone: plan.opticBone || null,
+          adsOverlayShader: plan.adsOverlayShader || null,
           adsFireAnim: plan.adsFireAnim || null,
           hipFireAnim: plan.hipFireAnim || null,
+          restPose: plan.restPose || null,
+          hipPose: plan.hipPose || null,
+          adsPose: plan.adsPose || null,
           adsFireAnimName: plan.adsFireAnimName || null,
           hipFireAnimName: plan.hipFireAnimName || null,
+          idleAnimName: plan.idleAnimName || null,
         };
         entry.loading = false;
         syncSightButtons();
         repaintCharts();
         if (S.tab === 'range' && S.range && S.weapon && S.weapon.name === weaponName) {
-          S.range.setModel(resolveSightAsset(entry.asset, S.composed && S.composed.stats), sightFigure());
+          const curAtts = (S.attachments || []).slice().sort().join(',');
+          if (curAtts === atts.join(',')) {
+            S.range.setModel(resolveSightAsset(entry.asset, S.composed && S.composed.stats), sightFigure());
+          }
         }
       } catch (e) {
         entry.loading = false;
@@ -9229,12 +9263,20 @@
     if (!S.weapon) return true;
     const k = `${S.game}:${S.weapon.name}`;
     if (sightRedDotAvail.has(k)) return sightRedDotAvail.get(k);
+    if (S.game === 't4') {
+      return (S.weapon.attachments || []).includes('aperture');
+    }
     // Before model metadata loads, infer from the weapon's own attachment list.
     return (S.weapon.attachments || []).some((t) => t === 'reflex' || t.startsWith('reflex'));
   }
 
   function syncSightButtons() {
     const so = S.chartOpts.sight;
+    const isT4 = S.game === 't4';
+    const t4Att = isT4 && (S.attachments || []).length ? S.attachments[0] : '';
+    const t4OpticLabel = t4Att === 'aperture' ? '3D aperture'
+      : t4Att === 'telescopic' ? '3D telescopic'
+      : t4Att === 'scoped' ? '3D scope' : '';
     const canRedDot = currentGunHasRedDot();
     if (!canRedDot && so.reticle === 'reddot3d') so.reticle = 'irons3d';
     const modeLabel = { combined: 'Combined', gun: 'Gun kick', view: 'View kick' };
@@ -9243,12 +9285,25 @@
       b.classList.toggle('is-on', so.channel !== 'view');
     });
     $$('[data-sight="reticle"], #btnSightReticle').forEach((b) => {
-      b.disabled = !canRedDot;
-      b.textContent = !canRedDot ? '3D irons' : (so.reticle === 'reddot3d' ? '3D red dot' : '3D irons');
-      b.classList.toggle('is-on', canRedDot && so.reticle === 'reddot3d');
-      b.title = canRedDot
-        ? 'Switch between 3D iron sights and 3D red-dot sight'
-        : 'Red dot sight is not available on this weapon';
+      if (isT4 && t4OpticLabel) {
+        b.disabled = true;
+        b.textContent = t4OpticLabel;
+        b.classList.add('is-on');
+        b.title = 'Showing the selected attachment optic on the 3D weapon model';
+        return;
+      }
+      const altLabel = isT4 ? '3D aperture' : '3D red dot';
+      b.disabled = !canRedDot || (isT4 && !!t4Att);
+      b.textContent = (!canRedDot || (isT4 && !!t4Att))
+        ? '3D irons' : (so.reticle === 'reddot3d' ? altLabel : '3D irons');
+      b.classList.toggle('is-on', canRedDot && !(isT4 && !!t4Att) && so.reticle === 'reddot3d');
+      b.title = isT4
+        ? (t4Att ? 'Showing selected attachment (clear attachment to preview Aperture Sight)'
+          : canRedDot ? 'Switch between 3D iron sights and 3D Aperture Sight'
+          : 'Aperture Sight is not available on this weapon')
+        : (canRedDot
+          ? 'Switch between 3D iron sights and 3D red-dot sight'
+          : 'Red dot sight is not available on this weapon');
     });
     $$('[data-sight="hold"], #btnSightHold').forEach((b) => {
       b.setAttribute('aria-pressed', String(!!so.hold));
@@ -9266,7 +9321,6 @@
     S.chartOpts.sight.channel = order[(order.indexOf(cur) + 1) % order.length];
     syncSightButtons();
     repaintCharts();
-    if (mv.firing) syncModelFire(true);
   }
   function toggleSightReticle() {
     if (!currentGunHasRedDot()) return;
@@ -10483,6 +10537,24 @@
       const b = $('#btnRangeAmmo');
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', String(on));
+    };
+    for (const [id, st] of [['#btnRangeStand', 'stand'], ['#btnRangeCrouch', 'crouch'], ['#btnRangeProne', 'prone']]) {
+      const b = $(id);
+      if (b) b.onclick = (e) => {
+        if (e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
+        if (!S.range) renderRange();
+        if (!S.range) return;
+        S.range.setStance(st);
+        syncRangeStance();
+      };
+    }
+    if ($('#rangeWallDist')) $('#rangeWallDist').oninput = (e) => {
+      const d = Math.round(parseFloat(e.target.value) || 12);
+      if ($('#rangeWallDistVal')) $('#rangeWallDistVal').textContent = `${d}m`;
+      if (S.range) S.range.setWallDistance(d);
+    };
+    if ($('#rangeWallDist')) $('#rangeWallDist').onchange = (e) => {
+      if (e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
     };
     if ($('#rangeSens')) $('#rangeSens').oninput = (e) => {
       const v = parseFloat(e.target.value) || 1.0;
@@ -12831,8 +12903,10 @@
       // Charts are drawn to the size of their canvas, and a hidden canvas has
       // none, so the tab is entered again rather than just unhidden.
       await selectTab(S.tab);
+      syncOrdnance();
       return;
     }
+    syncOrdnance();
     // Nothing is gained by animating a canvas nobody is looking at.
     Charts.bloom($('#chartBloom')).stop();
     Charts.at($('#chartRecoilBurst')).stopAnim();
@@ -15646,7 +15720,10 @@
     lookLabel.htmlFor = 'themeSelect';
     const lookSel = el('select');
     lookSel.id = 'themeSelect';
-    for (const [value, label] of [['fieldunit', 'Field Unit'], ['acid', 'Acid']]) {
+    const themeChoices = window.OrdnanceFx
+      ? [['fieldunit', 'Field Unit'], ['acid', 'Acid'], ['ordnance', 'Ordnance Desk']]
+      : [['fieldunit', 'Field Unit'], ['acid', 'Acid']];
+    for (const [value, label] of themeChoices) {
       lookSel.append(new Option(label, value));
     }
     lookSel.value = THEMES.includes(S.config.theme) ? S.config.theme : 'fieldunit';

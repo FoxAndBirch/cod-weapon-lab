@@ -795,6 +795,7 @@ select { min-width: 130px; }
   background: var(--bg-raised);
 }
 .range-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.range-stance { display: inline-flex; align-items: center; gap: 3px; }
 .range-controls .btn.is-on {
   background: var(--accent-soft, rgba(240, 160, 75, 0.16));
   color: var(--accent);

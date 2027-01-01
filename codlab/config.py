@@ -285,8 +285,9 @@ class Config:
     # client that connects, with no mod to select. Ignored in the other
     # direction -- when an edit *requires* the patch, this cannot turn it off.
     prefer_core_patch: bool = False
-    # Which look the UI wears: "fieldunit" (the Win98-and-test-equipment one)
-    # or "acid" (the record-sleeve one, with the weapon printed in halftone).
+    # Which look the UI wears: "fieldunit" (the Win98-and-test-equipment one),
+    # "acid" (the record-sleeve one, with the weapon printed in halftone), or
+    # "ordnance" (the WWII tactile workbench / Ordnance Desk look).
     # Only a name: the stylesheet decides what it means, and an unknown value
     # opens in Field Unit in the browser. That includes "classic", the dark
     # look that was once a third choice and is still saved in older configs.

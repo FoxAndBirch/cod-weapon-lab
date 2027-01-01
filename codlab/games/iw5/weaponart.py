@@ -54,7 +54,7 @@ from ..oat import OatError, _no_window, find_unlinker
 
 #: Bump when the processed mesh changes shape or the set of weapons drawn
 #: changes; the cache key carries it.
-FORMAT = 6
+FORMAT = 10
 #: The detail level kept. LOD0 is what a player sees up close; the scope is
 #: a few hundred pixels wide, and LOD0's edges are what make it read as a gun.
 LOD = 0
@@ -223,6 +223,36 @@ def _node_worlds(doc: Mapping[str, Any]) -> dict[int, list[list[float]]]:
 _SIGHT_ON_BONES = frozenset({"tag_sight_on"})
 _SIGHT_OFF_BONES = frozenset({"tag_sight_off", "tag_rail"})
 
+#: World at War (T4) viewmodels bake all attachment meshes into one XModel and
+#: toggle them per variant using the weaponfile's ``hideTags`` list. Keeping
+#: these bones in named part buckets lets the client hide/show attachments
+#: dynamically from one cached mesh per gun.
+_HIDEABLE_PART_BONES = frozenset({
+    "j_banana_clip", "j_big_ammo", "j_bigammo", "j_bipod", "j_broom", "j_clip",
+    "j_mag_drum", "j_round", "j_round1", "j_round2", "j_stripper",
+    "j_stripper_clip", "j_stripper_rounds",
+    "tag_ammo_expander", "tag_aperture", "tag_bayonet", "tag_bigammo",
+    "tag_bipod", "tag_bipod_le", "tag_bipod_left", "tag_bipod_ri", "tag_bipod_right",
+    "tag_flash", "tag_grenade", "tag_grenade_mount", "tag_grip", "tag_iron_sights",
+    "tag_long", "tag_longstock", "tag_no_scope", "tag_round1", "tag_round2",
+    "tag_scope", "tag_shell1", "tag_shell2", "tag_short", "tag_shortstock",
+    "tag_silencer", "tag_stripper", "tag_suppressor", "tag_telescopic",
+})
+
+#: Transparent optic glass / lens / alpha-crosshair materials in T4 viewmodels.
+#: Stripped from solid geometry so looking through aperture/telescopic/scope
+#: optics is crystal clear, while recording each lens's 3D centre and radius.
+_OPTIC_GLASS_MAT_TOKENS = (
+    "apature_glass", "apature_crosshair", "aperture_glass", "aperture_crosshair",
+    "telescopic_glass", "telescopic_lens",
+    "scope_lens", "scope_glass", "scope_trans", "lens_scope", "springfield_lens",
+)
+
+
+def _is_optic_glass_material(name: str) -> bool:
+    low = (name or "").lower()
+    return any(tok in low for tok in _OPTIC_GLASS_MAT_TOKENS)
+
 
 def _joint_groups(doc: Mapping[str, Any]) -> list[int]:
     """Per-joint visibility group for skins[0]: 0=body, 1=sight_on, 2=sight_off/rail."""
@@ -251,45 +281,113 @@ def _joint_groups(doc: Mapping[str, Any]) -> list[int]:
     return out
 
 
+def _joint_part_names(doc: Mapping[str, Any]) -> list[str]:
+    """Per-joint hideable bone name for skins[0] (``""`` for permanent body)."""
+    skins = doc.get("skins") or []
+    if not skins:
+        return []
+    nodes = doc.get("nodes") or []
+    parent_of: dict[int, int] = {}
+    for ni, nd in enumerate(nodes):
+        for ch in nd.get("children", ()):
+            parent_of[ch] = ni
+    out: list[str] = []
+    for ni in skins[0].get("joints") or ():
+        part = ""
+        cur: int | None = ni
+        while cur is not None:
+            nm = nodes[cur].get("name", "") if 0 <= cur < len(nodes) else ""
+            if nm in _HIDEABLE_PART_BONES:
+                part = nm
+                break
+            cur = parent_of.get(cur)
+        out.append(part)
+    return out
+
+
 def process_model(path: Path) -> dict[str, Any]:
     """One GLB -> welded vertices, triangles, outline edges and tag mounts."""
     doc, binary = _read_glb(path)
     j_groups = _joint_groups(doc)
     has_sight_groups = any(g != 0 for g in j_groups)
-    key_of: dict[tuple[int, int, int, int], int] = {}
+    j_parts = [] if has_sight_groups else _joint_part_names(doc)
+    has_hide_parts = bool(j_parts) and any(bool(p) for p in j_parts)
+    mats = doc.get("materials") or []
+
+    key_of: dict[tuple[int, int, int, Any], int] = {}
     pos: list[tuple[float, float, float]] = []
-    vert_group: list[int] = []
+    vert_group: list[Any] = []
     tris_by_group: list[list[tuple[int, int, int]]] = [[], [], []]
+    tris_by_part: dict[str, list[tuple[int, int, int]]] = {"": []}
+    glass_pts_by_part: dict[str, list[tuple[float, float, float]]] = {}
     next_base_by_acc: dict[int, int] = {}
     for mesh in doc.get("meshes", []):
         for prim in mesh.get("primitives", []):
             attrs = prim.get("attributes", {})
             if prim.get("mode", 4) != 4 or "POSITION" not in attrs:
                 continue
+            mi = prim.get("material")
+            mat_name = mats[mi].get("name", "") if mi is not None and 0 <= mi < len(mats) else ""
+            is_glass = _is_optic_glass_material(mat_name)
             pos_acc = attrs["POSITION"]
             p = _accessor(doc, binary, pos_acc)
-            # Determine each vertex's sight-toggle group (0=body, 1=sight_on, 2=sight_off/rail).
-            p_groups: list[int] | None = None
-            if has_sight_groups and "JOINTS_0" in attrs and "WEIGHTS_0" in attrs:
+            # Determine each vertex's sight-toggle group (IW5) or hideable part bone (T4).
+            p_groups: list[Any] | None = None
+            if (has_sight_groups or has_hide_parts) and "JOINTS_0" in attrs and "WEIGHTS_0" in attrs:
                 js = _accessor(doc, binary, attrs["JOINTS_0"])
                 ws = _accessor(doc, binary, attrs["WEIGHTS_0"])
-                n_j = len(j_groups)
-                p_groups = []
-                for jv, wv in zip(js, ws):
-                    bi = 0
-                    bw = wv[0]
-                    for k in (1, 2, 3):
-                        if wv[k] > bw:
-                            bw = wv[k]
-                            bi = k
-                    ji = jv[bi] if bw > 0 else -1
-                    p_groups.append(j_groups[ji] if 0 <= ji < n_j else 0)
+                if has_sight_groups:
+                    n_j = len(j_groups)
+                    p_groups = []
+                    for jv, wv in zip(js, ws):
+                        bi = 0
+                        bw = wv[0]
+                        for k in (1, 2, 3):
+                            if wv[k] > bw:
+                                bw = wv[k]
+                                bi = k
+                        ji = jv[bi] if bw > 0 else -1
+                        p_groups.append(j_groups[ji] if 0 <= ji < n_j else 0)
+                else:
+                    n_j = len(j_parts)
+                    p_groups = []
+                    for jv, wv in zip(js, ws):
+                        bi = 0
+                        bw = wv[0]
+                        for k in (1, 2, 3):
+                            if wv[k] > bw:
+                                bw = wv[k]
+                                bi = k
+                        ji = jv[bi] if bw > 0 else -1
+                        p_groups.append(j_parts[ji] if 0 <= ji < n_j else "")
+            idx = ([t[0] for t in _accessor(doc, binary, prim["indices"])]
+                   if "indices" in prim else list(range(len(p))))
+            if idx:
+                lo, hi = min(idx), max(idx)
+                next_base = next_base_by_acc.get(pos_acc, 0)
+                if hi >= len(p) and lo > next_base:
+                    shift = lo - next_base
+                    if hi - shift < len(p):
+                        idx = [v - shift for v in idx]
+                        hi -= shift
+                if hi < len(p):
+                    next_base_by_acc[pos_acc] = max(next_base, hi + 1)
+            if is_glass:
+                # Record exact 3D optic lens geometry per bone, then omit solid pane.
+                seen_v = set()
+                for vi in idx:
+                    if 0 <= vi < len(p) and vi not in seen_v:
+                        seen_v.add(vi)
+                        bn = p_groups[vi] if (p_groups is not None and isinstance(p_groups[vi], str)) else ""
+                        glass_pts_by_part.setdefault(bn, []).append((p[vi][0], p[vi][1], p[vi][2]))
+                continue
             # Weld on (position, group): the export splits vertices wherever a normal or
             # a UV seam differs, and keeping groups distinct prevents crease edges from
-            # welding across removable sight / rail seams.
+            # welding across removable sight / rail / attachment seams.
             remap = []
+            default_g: Any = 0 if has_sight_groups else ""
             for vi, v in enumerate(p):
-                g = p_groups[vi] if p_groups is not None else 0
+                g = p_groups[vi] if p_groups is not None else default_g
                 k = (round(v[0] * 1000), round(v[1] * 1000), round(v[2] * 1000), g)
                 j = key_of.get(k)
                 if j is None:
@@ -297,18 +395,6 @@ def process_model(path: Path) -> dict[str, Any]:
                     pos.append((v[0], v[1], v[2]))
                     vert_group.append(g)
                 remap.append(j)
-            idx = ([t[0] for t in _accessor(doc, binary, prim["indices"])]
-                   if "indices" in prim else list(range(len(p))))
-            if idx:
-                lo, hi = min(idx), max(idx)
-                next_base = next_base_by_acc.get(pos_acc, 0)
-                if hi >= len(remap) and lo > next_base:
-                    shift = lo - next_base
-                    if hi - shift < len(remap):
-                        idx = [v - shift for v in idx]
-                        hi -= shift
-                if hi < len(remap):
-                    next_base_by_acc[pos_acc] = max(next_base, hi + 1)
             n_remap = len(remap)
             for k in range(0, len(idx) - 2, 3):
                 ia, ib, ic = idx[k], idx[k + 1], idx[k + 2]
@@ -316,17 +402,32 @@ def process_model(path: Path) -> dict[str, Any]:
                     continue
                 a, b, c = remap[ia], remap[ib], remap[ic]
                 if a != b and b != c and a != c:
-                    ga, gb, gc = vert_group[a], vert_group[b], vert_group[c]
-                    tg = 1 if (ga == 1 or gb == 1 or gc == 1) else (2 if (ga == 2 or gb == 2 or gc == 2) else 0)
-                    tris_by_group[tg].append((a, b, c))
-    tris = tris_by_group[0] + tris_by_group[1] + tris_by_group[2]
+                    if has_sight_groups:
+                        ga, gb, gc = vert_group[a], vert_group[b], vert_group[c]
+                        tg = 1 if (ga == 1 or gb == 1 or gc == 1) else (2 if (ga == 2 or gb == 2 or gc == 2) else 0)
+                        tris_by_group[tg].append((a, b, c))
+                    elif has_hide_parts:
+                        ga, gb, gc = vert_group[a], vert_group[b], vert_group[c]
+                        tp = ga or gb or gc or ""
+                        tris_by_part.setdefault(tp, []).append((a, b, c))
+                    else:
+                        tris_by_group[0].append((a, b, c))
+
+    if has_hide_parts:
+        part_names = [""] + sorted(k for k in tris_by_part if k and tris_by_part[k])
+        buckets = [tris_by_part.get(nm, []) for nm in part_names]
+        tris = [t for b in buckets for t in b]
+    else:
+        part_names = []
+        buckets = tris_by_group
+        tris = tris_by_group[0] + tris_by_group[1] + tris_by_group[2]
     if not tris:
         raise ValueError(f"{path.name} has no triangles")
 
     edges = array("I")
     edge_normals = array("f")
     edge_group_counts: list[int] = []
-    for g_tris in tris_by_group:
+    for g_tris in buckets:
         normals = []
         for a, b, c in g_tris:
             pa, pb, pc = pos[a], pos[b], pos[c]
@@ -371,9 +472,15 @@ def process_model(path: Path) -> dict[str, Any]:
             m = _mul(worlds[i], undo)
             tags[nm] = [round(m[r][c], 5) for r in range(3) for c in range(4)]
 
-    # Compute bounds from bare-weapon vertices (body + sight_on) so hidden
-    # sight_off / rail geometry does not skew framing or sight heights.
-    base_pos = [v for v, g in zip(pos, vert_group) if g != 2] or pos
+    # Compute bounds from bare-weapon vertices (body + sight_on in IW5, or
+    # permanent body in T4) so hidden sight_off / rail / parked reload geometry
+    # does not skew framing or sight heights.
+    if has_sight_groups:
+        base_pos = [v for v, g in zip(pos, vert_group) if g != 2] or pos
+    elif has_hide_parts:
+        base_pos = [v for v, g in zip(pos, vert_group) if g == ""] or pos
+    else:
+        base_pos = pos
     xs, ys, zs = zip(*base_pos)
     small = len(pos) < 65536
     out: dict[str, Any] = {
@@ -390,22 +497,131 @@ def process_model(path: Path) -> dict[str, Any]:
         "edgeCount": len(edges) // 2,
         "tags": tags,
     }
-    if tris_by_group[1] or tris_by_group[2]:
+    if has_sight_groups and (tris_by_group[1] or tris_by_group[2]):
         out["groups"] = {
             "tris": [len(tris_by_group[0]), len(tris_by_group[1]), len(tris_by_group[2])],
             "edges": edge_group_counts,
         }
+    elif has_hide_parts and len(part_names) > 1:
+        part_bounds: dict[str, list[float]] = {}
+        for nm, b_tris in zip(part_names, buckets):
+            if not nm or not b_tris:
+                continue
+            pts = [pos[vi] for tri in b_tris for vi in tri]
+            px, py, pz = zip(*pts)
+            part_bounds[nm] = [
+                round(min(px), 4), round(min(py), 4), round(min(pz), 4),
+                round(max(px), 4), round(max(py), 4), round(max(pz), 4),
+            ]
+        out["hideParts"] = {
+            "names": part_names,
+            "tris": [len(b) for b in buckets],
+            "edges": edge_group_counts,
+        }
+        if part_bounds:
+            out["partBounds"] = part_bounds
+    if glass_pts_by_part:
+        optic_lens: dict[str, list[float]] = {}
+        for bn, pts in glass_pts_by_part.items():
+            if not pts:
+                continue
+            gx, gy, gz = zip(*pts)
+            cx = 0.5 * (min(gx) + max(gx))
+            cy = 0.5 * (min(gy) + max(gy))
+            cz = 0.5 * (min(gz) + max(gz))
+            rad = max(0.20, 0.5 * max(max(gy) - min(gy), max(gz) - min(gz)))
+            optic_lens[bn] = [round(cx, 4), round(cy, 4), round(cz, 4), round(rad, 4)]
+        if optic_lens:
+            out["opticLens"] = optic_lens
     return out
 
 
-def _quat_to_euler_deg(qx: int, qy: int, qz: int) -> tuple[float, float, float]:
-    """Signed 16-bit quaternion (x, y, z) -> CoD Z-up (roll, pitch, yaw) in degrees."""
+def _i16_quat(qx: int, qy: int, qz: int) -> tuple[float, float, float, float]:
+    """Signed 16-bit quaternion (x, y, z) -> unit quaternion (x, y, z, w)."""
     x, y, z = qx / 32767.0, qy / 32767.0, qz / 32767.0
     w = math.sqrt(max(0.0, 1.0 - x * x - y * y - z * z))
+    return (x, y, z, w)
+
+
+def _quat_mul(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _quat_conj(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _quat_rotate(
+    q: tuple[float, float, float, float],
+    v: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
+
+
+def _quat_to_euler_deg_q(q: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """Unit quaternion (x, y, z, w) -> CoD Z-up (roll, pitch, yaw) in degrees."""
+    x, y, z, w = q
     roll = math.degrees(math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)))
     pitch = math.degrees(math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x)))))
     yaw = math.degrees(math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
     return roll, pitch, yaw
+
+
+def _quat_to_euler_deg(qx: int, qy: int, qz: int) -> tuple[float, float, float]:
+    """Signed 16-bit quaternion (x, y, z) -> CoD Z-up (roll, pitch, yaw) in degrees."""
+    return _quat_to_euler_deg_q(_i16_quat(qx, qy, qz))
+
+
+def _interp_quat_track(
+    keys: list[tuple[int, tuple[float, float, float, float]]],
+    nf: int,
+) -> list[tuple[float, float, float, float]]:
+    """Expand sparse (frame, (x, y, z, w)) quaternion keyframes via shortest-arc nlerp."""
+    if not keys:
+        return [(0.0, 0.0, 0.0, 1.0)] * nf
+    if len(keys) == 1:
+        return [keys[0][1]] * nf
+    out: list[tuple[float, float, float, float]] = []
+    ki = 0
+    last = len(keys) - 1
+    for f in range(nf):
+        while ki < last and keys[ki + 1][0] <= f:
+            ki += 1
+        f0, q0 = keys[ki]
+        if ki == last or f <= f0:
+            out.append(q0)
+        else:
+            f1, q1 = keys[ki + 1]
+            u = (f - f0) / max(1, f1 - f0)
+            dot = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3]
+            if dot < 0.0:
+                q1 = (-q1[0], -q1[1], -q1[2], -q1[3])
+            x = q0[0] + (q1[0] - q0[0]) * u
+            y = q0[1] + (q1[1] - q0[1]) * u
+            z = q0[2] + (q1[2] - q0[2]) * u
+            w = q0[3] + (q1[3] - q0[3]) * u
+            ln = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+            out.append((x / ln, y / ln, z / ln, w / ln))
+    return out
 
 
 def _interp_track(keys: list[tuple[int, tuple[float, float, float]]], nf: int) -> list[tuple[float, float, float]]:
@@ -432,21 +648,30 @@ def _interp_track(keys: list[tuple[int, tuple[float, float, float]]], nf: int) -
     return out
 
 
-def parse_fire_anim(path: Path) -> dict[str, Any] | None:
-    """Parse an OAT XANIM_BIN v17 file and return tag_weapon's per-frame recoil delta.
+def parse_fire_anim(path: Path, *, include_static: bool = False) -> dict[str, Any] | None:
+    """Parse an OAT XANIM_BIN v17 file and return tag_weapon's pose in tag_ads space.
 
-    Returns ``{"fps": int, "frames": [[tx, ty_up, tz_right, upDeg, rightDeg, rollDeg], ...]}``
-    in GLB Y-up gun space relative to frame 0, or ``None`` if tag_weapon is static
-    or the file is not a supported v17 XAnim.
+    Composes ``tag_torso * tag_weapon`` (matching ``viewmodel_base_viewhands``)
+    so cross-weapon fire-anim swaps preserve the exact off-center rig offset
+    seen in-game (e.g. M4 fire anim on AK-47).
+
+    Returns ``{"fps": int, "base": [bx, by_up, bz_right, bUp, bRight, bRoll],
+    "frames": [[tx, ty_up, tz_right, upDeg, rightDeg, rollDeg], ...]}`` in GLB
+    Y-up gun space, where ``base`` is frame 0 in ``tag_ads`` space and ``frames``
+    are per-frame deltas relative to frame 0.
     """
     try:
         b = path.read_bytes()
         if len(b) < 20:
             return None
-        ver, nf, nb = struct.unpack_from("<HHH", b, 0)
-        if ver != 17 or nf < 2 or nb < 1 or nb > 512:
+        ver, nf, nb, flags, fps = struct.unpack_from("<HHHHH", b, 0)
+        # XANIM_BIN v17: bit 0 (bLoop) means frames span 0..nf inclusive (nf + 1 frames).
+        n_total = nf + (1 if (flags & 1) else 0)
+        if ver != 17 or n_total < 1 or nb < 1 or nb > 512:
             return None
-        fps = struct.unpack_from("<H", b, 8)[0] or 30
+        if not include_static and n_total < 2:
+            return None
+        fps = fps or 30
         msz = (nb + 7) // 8
         m2 = b[10 + msz:10 + 2 * msz]  # 2D Z-rotation bitmask (int16 qz = 2 bytes/key)
         off = 10 + 2 * msz
@@ -457,20 +682,23 @@ def parse_fire_anim(path: Path) -> dict[str, Any] | None:
             off = end + 1
         if "tag_weapon" not in bones:
             return None
+        wanted_bones = {"tag_weapon"}
+        if "tag_torso" in bones:
+            wanted_bones.add("tag_torso")
         cur = off
         idx_sz = 1 if nf <= 255 else 2
-        tw_rots: list[tuple[int, tuple[float, float, float]]] = []
-        tw_poss: list[tuple[int, tuple[float, float, float]]] = []
+        bone_rots: dict[str, list[tuple[int, tuple[float, float, float, float]]]] = {}
+        bone_poss: dict[str, list[tuple[int, tuple[float, float, float]]]] = {}
         for bi, nm in enumerate(bones):
             is_2d = bool((m2[bi // 8] >> (bi % 8)) & 1)
             rc = struct.unpack_from("<H", b, cur)[0]
             cur += 2
-            rots: list[tuple[int, tuple[float, float, float]]] = []
+            rots: list[tuple[int, tuple[float, float, float, float]]] = []
             if rc > 0:
                 if rc == 1:
                     rframes = [0]
-                elif rc == nf:
-                    rframes = list(range(nf))
+                elif rc == n_total:
+                    rframes = list(range(n_total))
                 else:
                     rframes = (list(b[cur:cur + rc]) if idx_sz == 1
                                else list(struct.unpack_from(f"<{rc}H", b, cur)))
@@ -479,24 +707,168 @@ def parse_fire_anim(path: Path) -> dict[str, Any] | None:
                     if is_2d:
                         qz = struct.unpack_from("<h", b, cur)[0]
                         cur += 2
-                        if nm == "tag_weapon":
-                            rots.append((fr, _quat_to_euler_deg(0, 0, qz)))
+                        if nm in wanted_bones:
+                            rots.append((fr, _i16_quat(0, 0, qz)))
                     else:
                         qx, qy, qz = struct.unpack_from("<3h", b, cur)
                         cur += 6
-                        if nm == "tag_weapon":
-                            rots.append((fr, _quat_to_euler_deg(qx, qy, qz)))
+                        if nm in wanted_bones:
+                            rots.append((fr, _i16_quat(qx, qy, qz)))
             pc = struct.unpack_from("<H", b, cur)[0]
             cur += 2
             poss: list[tuple[int, tuple[float, float, float]]] = []
             if pc == 1:
                 xyz = struct.unpack_from("<3f", b, cur)
                 cur += 12
-                if nm == "tag_weapon":
+                if nm in wanted_bones:
                     poss.append((0, xyz))
             elif pc > 1:
-                if pc == nf:
-                    pframes = list(range(nf))
+                if pc == n_total:
+                    pframes = list(range(n_total))
+                else:
+                    pframes = (list(b[cur:cur + pc]) if idx_sz == 1
+                               else list(struct.unpack_from(f"<{pc}H", b, cur)))
+                    cur += pc * idx_sz
+                qt = b[cur]  # 1 = uint8 (3 B/key), 0 = uint16 (6 B/key)
+                cur += 1
+                mins = struct.unpack_from("<3f", b, cur)
+                cur += 12
+                scale = struct.unpack_from("<3f", b, cur)
+                cur += 12
+                denom = 255.0 if qt == 1 else 65535.0
+                for fr in pframes:
+                    if qt == 1:
+                        qx, qy, qz = struct.unpack_from("<3B", b, cur)
+                        cur += 3
+                    else:
+                        qx, qy, qz = struct.unpack_from("<3H", b, cur)
+                        cur += 6
+                    if nm in wanted_bones:
+                        poss.append((fr, (
+                            mins[0] + (qx / denom) * scale[0],
+                            mins[1] + (qy / denom) * scale[1],
+                            mins[2] + (qz / denom) * scale[2],
+                        )))
+            if nm in wanted_bones:
+                bone_rots[nm] = rots
+                bone_poss[nm] = poss
+                if len(bone_rots) == len(wanted_bones):
+                    break
+        if "tag_weapon" not in bone_rots:
+            return None
+        tw_rots = _interp_quat_track(bone_rots["tag_weapon"], n_total)
+        tw_poss = _interp_track(bone_poss["tag_weapon"], n_total)
+        if "tag_torso" in bone_rots:
+            tt_rots = _interp_quat_track(bone_rots["tag_torso"], n_total)
+            tt_poss = _interp_track(bone_poss["tag_torso"], n_total)
+            comb_poss: list[tuple[float, float, float]] = []
+            comb_rots: list[tuple[float, float, float, float]] = []
+            for tr, tp, wr, wp in zip(tt_rots, tt_poss, tw_rots, tw_poss):
+                rw = _quat_rotate(tr, wp)
+                comb_poss.append((tp[0] + rw[0], tp[1] + rw[1], tp[2] + rw[2]))
+                comb_rots.append(_quat_mul(tr, wr))
+        else:
+            comb_poss = tw_poss
+            comb_rots = tw_rots
+
+        p0 = comb_poss[0]
+        q0 = comb_rots[0]
+        q0_inv = _quat_conj(q0)
+        b_roll, b_pitch, b_yaw = _quat_to_euler_deg_q(q0)
+        # CoD Z-up (+X fwd, +Y left, +Z up) -> GLB Y-up (+X fwd, +Y up, +Z right)
+        base = [
+            round(p0[0], 3),
+            round(p0[2], 3),
+            round(-p0[1], 3),
+            round(-b_pitch, 2),
+            round(-b_yaw, 2),
+            round(b_roll, 2),
+        ]
+        frames: list[list[float]] = []
+        peak = 0.0
+        for qf, pf in zip(comb_rots, comb_poss):
+            dp = _quat_rotate(q0_inv, (pf[0] - p0[0], pf[1] - p0[1], pf[2] - p0[2]))
+            dq = _quat_mul(q0_inv, qf)
+            dr_roll, dr_pitch, dr_yaw = _quat_to_euler_deg_q(dq)
+            tx = round(dp[0], 3)
+            ty = round(dp[2], 3)
+            tz = round(-dp[1], 3)
+            up_deg = round(-dr_pitch, 2)
+            right_deg = round(-dr_yaw, 2)
+            roll_deg = round(dr_roll, 2)
+            peak = max(peak, abs(tx), abs(ty), abs(tz), abs(up_deg), abs(right_deg), abs(roll_deg))
+            frames.append([tx, ty, tz, up_deg, right_deg, roll_deg])
+        if not include_static and peak < 0.01:
+            return None
+        return {"fps": int(fps), "base": base, "frames": frames}
+    except Exception:
+        return None
+
+
+def parse_ads_up_anim(path: Path) -> dict[str, Any] | None:
+    """Parse an OAT XANIM_BIN v17 ``adsUpAnim`` and return the final-frame ADS pose.
+
+    MW3 (IW5) drives ADS through ``tag_ads``; World at War (T4) drives ADS
+    through ``tag_torso``. Returns ``{"pos": [x, y, z], "quat": [qx, qy, qz, qw]}``
+    in CoD Z-up space, or ``None`` if neither bone is present.
+    """
+    try:
+        b = path.read_bytes()
+        if len(b) < 20:
+            return None
+        ver, nf, nb, flags, _fps = struct.unpack_from("<HHHHH", b, 0)
+        n_total = nf + (1 if (flags & 1) else 0)
+        if ver != 17 or n_total < 1 or nb < 1 or nb > 512:
+            return None
+        msz = (nb + 7) // 8
+        m2 = b[10 + msz:10 + 2 * msz]
+        off = 10 + 2 * msz
+        bones: list[str] = []
+        for _ in range(nb):
+            end = b.index(b"\x00", off)
+            bones.append(b[off:end].decode("ascii", errors="replace"))
+            off = end + 1
+        target_bone = "tag_ads" if "tag_ads" in bones else ("tag_torso" if "tag_torso" in bones else None)
+        if target_bone is None:
+            return None
+        cur = off
+        idx_sz = 1 if nf <= 255 else 2
+        for bi, nm in enumerate(bones):
+            is_2d = bool((m2[bi // 8] >> (bi % 8)) & 1)
+            rc = struct.unpack_from("<H", b, cur)[0]
+            cur += 2
+            rots: list[tuple[int, tuple[float, float, float, float]]] = []
+            if rc > 0:
+                if rc == 1:
+                    rframes = [0]
+                elif rc == n_total:
+                    rframes = list(range(n_total))
+                else:
+                    rframes = (list(b[cur:cur + rc]) if idx_sz == 1
+                               else list(struct.unpack_from(f"<{rc}H", b, cur)))
+                    cur += rc * idx_sz
+                for fr in rframes:
+                    if is_2d:
+                        qz = struct.unpack_from("<h", b, cur)[0]
+                        cur += 2
+                        if nm == target_bone:
+                            rots.append((fr, _i16_quat(0, 0, qz)))
+                    else:
+                        qx, qy, qz = struct.unpack_from("<3h", b, cur)
+                        cur += 6
+                        if nm == target_bone:
+                            rots.append((fr, _i16_quat(qx, qy, qz)))
+            pc = struct.unpack_from("<H", b, cur)[0]
+            cur += 2
+            poss: list[tuple[int, tuple[float, float, float]]] = []
+            if pc == 1:
+                xyz = struct.unpack_from("<3f", b, cur)
+                cur += 12
+                if nm == target_bone:
+                    poss.append((0, xyz))
+            elif pc > 1:
+                if pc == n_total:
+                    pframes = list(range(n_total))
                 else:
                     pframes = (list(b[cur:cur + pc]) if idx_sz == 1
                                else list(struct.unpack_from(f"<{pc}H", b, cur)))
@@ -515,39 +887,49 @@ def parse_fire_anim(path: Path) -> dict[str, Any] | None:
                     else:
                         qx, qy, qz = struct.unpack_from("<3H", b, cur)
                         cur += 6
-                    if nm == "tag_weapon":
+                    if nm == target_bone:
                         poss.append((fr, (
                             mins[0] + (qx / denom) * scale[0],
                             mins[1] + (qy / denom) * scale[1],
                             mins[2] + (qz / denom) * scale[2],
                         )))
-            if nm == "tag_weapon":
-                tw_rots = rots
-                tw_poss = poss
-                break
-        if len(tw_rots) <= 1 and len(tw_poss) <= 1:
-            return None
-        d_rots = _interp_track(tw_rots, nf)
-        d_poss = _interp_track(tw_poss, nf)
-        r0 = d_rots[0]
-        p0 = d_poss[0]
-        frames: list[list[float]] = []
-        peak = 0.0
-        for (rx, ry, rz), (px, py, pz) in zip(d_rots, d_poss):
-            # CoD Z-up (+X fwd, +Y left, +Z up) -> GLB Y-up (+X fwd, +Y up, +Z right)
-            tx = round(px - p0[0], 3)
-            ty = round(pz - p0[2], 3)
-            tz = round(-(py - p0[1]), 3)
-            up_deg = round(-(ry - r0[1]), 2)
-            right_deg = round(-(rz - r0[2]), 2)
-            roll_deg = round(rx - r0[0], 2)
-            peak = max(peak, abs(tx), abs(ty), abs(tz), abs(up_deg), abs(right_deg), abs(roll_deg))
-            frames.append([tx, ty, tz, up_deg, right_deg, roll_deg])
-        if peak < 0.01:
-            return None
-        return {"fps": int(fps), "frames": frames}
+            if nm == target_bone:
+                p_track = _interp_track(poss, n_total)
+                q_track = _interp_quat_track(rots, n_total)
+                p_start, p_end = p_track[0], p_track[-1]
+                q_start, q_end = q_track[0], q_track[-1]
+                out: dict[str, Any] = {
+                    "pos": [round(p_end[0], 4), round(p_end[1], 4), round(p_end[2], 4)],
+                    "quat": [round(q_end[0], 6), round(q_end[1], 6), round(q_end[2], 6), round(q_end[3], 6)],
+                }
+                if target_bone == "tag_torso":
+                    # In T4 (WaW), adsUpAnim animates tag_torso from hipfire (frame 0)
+                    # to full ADS (last frame); save frame 0 for exact hipfire holding pose.
+                    out["hipPos"] = [round(p_start[0], 4), round(p_start[1], 4), round(p_start[2], 4)]
+                    out["hipQuat"] = [round(q_start[0], 6), round(q_start[1], 6), round(q_start[2], 6), round(q_start[3], 6)]
+                return out
+        return None
     except Exception:
         return None
+
+
+def compose_ads_pose(ads_up: Mapping[str, Any] | None, rest_pose: Sequence[float] | None) -> list[float] | None:
+    """Compose ``adsUpAnim`` end pose with ``restPose`` in CoD Z-up space -> GLB Y-up."""
+    if not ads_up or not rest_pose or len(rest_pose) < 6:
+        return None
+    ap = ads_up["pos"]
+    aq = tuple(ads_up["quat"])
+    # Convert GLB rest_pose back to CoD Z-up position (+X fwd, +Y=-Z left, +Z=+Y up)
+    rp_cod = (rest_pose[0], -rest_pose[2], rest_pose[1])
+    rot_rp = _quat_rotate(aq, rp_cod)
+    px, py, pz = ap[0] + rot_rp[0], ap[1] + rot_rp[1], ap[2] + rot_rp[2]
+    ar, apitch, ayaw = _quat_to_euler_deg_q(aq)
+    return [
+        round(px, 3), round(pz, 3), round(-py, 3),
+        round(-apitch + rest_pose[3], 2),
+        round(-ayaw + rest_pose[4], 2),
+        round(ar + rest_pose[5], 2),
+    ]
 
 
 def _b64(a: array) -> str:
@@ -603,6 +985,7 @@ class ModelLibrary:
         self._state: dict[str, Any] = {"state": "idle", "message": "", "done": 0, "total": 0}
         self._memo: dict[str, dict[str, Any]] = {}
         self._fire_anims: dict[str, dict[str, Any]] | None = None
+        self._ads_poses: dict[str, dict[str, Any]] | None = None
 
     # -- keys ------------------------------------------------------------------
 
@@ -657,6 +1040,23 @@ class ModelLibrary:
                 cache = {}
             with self._lock:
                 self._fire_anims = cache
+        return cache.get(key)
+
+    def ads_up_anim(self, name: str | None) -> dict[str, Any] | None:
+        if not name:
+            return None
+        key = str(name).strip().lower()
+        if not key:
+            return None
+        with self._lock:
+            cache = self._ads_poses
+        if cache is None:
+            try:
+                cache = json.loads((self.root / "ads_poses.json").read_text("utf-8"))
+            except (OSError, json.JSONDecodeError):
+                cache = {}
+            with self._lock:
+                self._ads_poses = cache
         return cache.get(key)
 
     def status(self) -> dict[str, Any]:
@@ -739,11 +1139,23 @@ class ModelLibrary:
         exported = {f.name[: -len(f"_lod{LOD}.glb")]: f
                     for f in export.rglob(f"*_lod{LOD}.glb")}
         xanims: dict[str, Path] = {}
-        for f in export.rglob("viewmodel_*fire*"):
-            if f.is_file() and "." not in f.name:
-                xanims.setdefault(f.name.lower(), f)
+        ads_up_xanims: dict[str, Path] = {}
+
+        def _collect_xanims(root: Path) -> None:
+            for f in root.rglob("*"):
+                if not f.is_file() or "." in f.name:
+                    continue
+                low = f.name.lower()
+                if not low.startswith("viewmodel_"):
+                    continue
+                if "fire" in low or "idle" in low:
+                    xanims.setdefault(low, f)
+                if "ads_up" in low or ("_ads_" in low and low.endswith("_up")):
+                    ads_up_xanims.setdefault(low, f)
+
+        _collect_xanims(export)
         # Also pull any still-missing wanted models (e.g. Plutonium's AK-74u,
-        # Intervention, and CheyTac scope) and their fire anims from extra zones.
+        # Intervention, and CheyTac scope) and their fire/idle/ads_up anims from extra zones.
         for extra_idx, extra_zone in enumerate(extra_zones):
             if not (wanted - set(exported)):
                 break
@@ -759,9 +1171,7 @@ class ModelLibrary:
                     for f in extra_out.rglob(f"*_lod{LOD}.glb"):
                         mname = f.name[: -len(f"_lod{LOD}.glb")]
                         exported.setdefault(mname, f)
-                    for f in extra_out.rglob("viewmodel_*fire*"):
-                        if f.is_file() and "." not in f.name:
-                            xanims.setdefault(f.name.lower(), f)
+                    _collect_xanims(extra_out)
             except (OSError, subprocess.TimeoutExpired):
                 continue
         todo = sorted(wanted & set(exported))
@@ -779,13 +1189,20 @@ class ModelLibrary:
             made.append(name)
         fire_anims: dict[str, dict[str, Any]] = {}
         for aname, apath in sorted(xanims.items()):
-            parsed = parse_fire_anim(apath)
+            parsed = parse_fire_anim(apath, include_static=True)
             if parsed is not None:
                 fire_anims[aname] = parsed
         (fresh / "fire_anims.json").write_text(json.dumps(fire_anims, separators=(",", ":")), "utf-8")
+        ads_poses: dict[str, dict[str, Any]] = {}
+        for aname, apath in sorted(ads_up_xanims.items()):
+            parsed = parse_ads_up_anim(apath)
+            if parsed is not None:
+                ads_poses[aname] = parsed
+        (fresh / "ads_poses.json").write_text(json.dumps(ads_poses, separators=(",", ":")), "utf-8")
         index = {
             "key": key, "format": FORMAT, "lod": LOD, "zone": zone.name,
-            "exported": len(exported), "models": made, "fireAnims": len(fire_anims),
+            "exported": len(exported), "models": made,
+            "fireAnims": len(fire_anims), "adsPoses": len(ads_poses),
             "failed": failed,
             "missing": sorted(wanted - set(exported)),
             "seconds": round(time.time() - t0, 1),
@@ -800,6 +1217,7 @@ class ModelLibrary:
         with self._lock:
             self._memo.clear()
             self._fire_anims = None
+            self._ads_poses = None
         return index
 
 
@@ -1016,8 +1434,18 @@ def plan(weapon: Any, attachments: Mapping[str, Mapping[str, Any]],
                 vm_mounts[token] = {"model": am, "tag": tag}
     raw_ads = weapon.master.get("adsFireAnim")
     raw_hip = weapon.master.get("fireAnim")
+    raw_idle = weapon.master.get("idleAnim")
+    raw_ads_up = weapon.master.get("adsUpAnim")
     ads_anim = library.fire_anim(raw_ads) if raw_ads else None
     hip_anim = library.fire_anim(raw_hip) if raw_hip else None
+    idle_anim = library.fire_anim(raw_idle) if raw_idle else None
+    ads_up = library.ads_up_anim(raw_ads_up) if raw_ads_up else None
+    rest_pose = (
+        (idle_anim.get("base") if idle_anim else None)
+        or (ads_anim.get("base") if ads_anim else None)
+        or (hip_anim.get("base") if hip_anim else None)
+    )
+    ads_pose = compose_ads_pose(ads_up, rest_pose)
     return {
         "state": "ready", "weapon": weapon.name, "display": weapon.display, "model": model,
         "basis": view_basis(weapon.name, weapon.master, mesh["bounds"]),
@@ -1025,8 +1453,10 @@ def plan(weapon: Any, attachments: Mapping[str, Mapping[str, Any]],
         "viewModel": vm_name if vm_mesh is not None else None,
         "viewMesh": vm_mesh, "viewAttachments": vm_mounts,
         "adsFireAnim": ads_anim, "hipFireAnim": hip_anim,
+        "restPose": rest_pose, "adsPose": ads_pose,
         "adsFireAnimName": str(raw_ads or "").strip().lower() or None,
         "hipFireAnimName": str(raw_hip or "").strip().lower() or None,
+        "idleAnimName": str(raw_idle or "").strip().lower() or None,
     }
 
 

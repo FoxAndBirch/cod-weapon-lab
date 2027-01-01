@@ -1010,19 +1010,8 @@
   display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden;
 }
 [data-theme="fieldunit"] .fu-modelscope-note { overflow: hidden; text-overflow: ellipsis; }
-[data-theme="fieldunit"] .fu-modelscope-fire {
-  margin-left: auto; flex: none; font-family: var(--mono); font-size: 10px;
-  letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 7px;
-  border: 1px solid #2A4D18; color: #9FE22E; background: transparent;
-}
-[data-theme="fieldunit"] .fu-modelscope-fire:hover { background: #1B3510; color: #D9FF8A; }
-[data-theme="fieldunit"] .fu-modelscope-fire.is-on {
-  background: #284E14; border-color: #9FE22E; color: #E8FFB8;
-  box-shadow: 0 0 8px rgba(159, 226, 46, 0.35);
-}
-[data-theme="fieldunit"] .fu-modelscope:has(.model-msg:not([hidden])) .fu-modelscope-fire { display: none; }
 [data-theme="fieldunit"] .fu-modelscope-hint {
-  flex: none; font-family: var(--mono); font-size: 11px;
+  margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px;
   letter-spacing: 0.04em; text-transform: none; color: #4A6E1A;
 }
 [data-theme="fieldunit"] .fu-modelscope:has(.model-msg:not([hidden])) .fu-modelscope-hint { display: none; }

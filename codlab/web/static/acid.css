@@ -918,18 +918,6 @@ html:not([data-host="window"]) .topbar > .app-frame-buttons { display: none; }
 }
 [data-theme="acid"] .ac-hero .model-msg-main { font-family: var(--ac-display); font-size: 30px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ac-lime); }
 [data-theme="acid"] .ac-hero .model-msg-sub { font-size: 11px; color: var(--ac-grey); }
-[data-theme="acid"] .ac-hero-fire {
-  position: absolute; left: 22px; bottom: 20px; z-index: 6;
-  padding: 5px 10px; border: 1.5px solid var(--ac-lime); border-radius: 2px;
-  background: rgba(11, 11, 12, 0.85); color: var(--ac-lime);
-  font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
-  cursor: pointer; transition: background 0.12s, color 0.12s;
-}
-[data-theme="acid"] .ac-hero-fire:hover { background: var(--ac-lime); color: var(--ac-ink); }
-[data-theme="acid"] .ac-hero-fire.is-on {
-  background: var(--ac-red, #FF3B1F); border-color: var(--ac-red, #FF3B1F); color: #FAF9F4;
-}
-[data-theme="acid"] .ac-hero:has(.model-msg:not([hidden])) .ac-hero-fire { display: none; }
 
 /* A callout's menu: what fits the slot, a tick box each, the count of
    deltas each carries in red. Fixed to the window, so the drawing's edge

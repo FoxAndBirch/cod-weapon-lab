@@ -42,6 +42,10 @@
       lineSoft: val('--chart-line-soft', val('--line-soft', '#1a2029')),
       inset: val('--chart-inset', val('--bg-inset', '#0a0d11')),
       plot: val('--chart-plot', val('--chart-inset', val('--bg-inset', '#0a0d11'))),
+      tipBg: val('--chart-tip-bg', 'rgba(14,17,22,.94)'),
+      tipBorder: val('--chart-tip-border', val('--chart-line', val('--line', '#232c37'))),
+      tipText: val('--chart-tip-text', val('--chart-text', val('--text', '#dfe6ef'))),
+      tipDim: val('--chart-tip-dim', val('--chart-dim', val('--text-dim', '#8d9aab'))),
       accent: val('--chart-accent', val('--accent', '#f0a04b')),
       mono: '11px ' + val('--mono', 'monospace'),
       inside: val('--chart-labels', '') === 'inside',
@@ -425,7 +429,7 @@
       const { ctx } = this.s, b = this.box, t = this.t;
       ctx.save();
       ctx.font = t.mono;
-      const wid = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + 20;
+      const wid = Math.max(...lines.map((l) => ctx.measureText(l.text).width + (l.color ? 28 : 16)));
       const hei = lines.length * 14 + 10;
       let bx = x + 12, by = y - hei - 8;
       if (bx + wid > b.x1) bx = x - wid - 12;
@@ -439,8 +443,8 @@
       const s = this.s;
       bx = Math.max(2, Math.min(bx, s.w - wid - 2));
       by = Math.max(2, Math.min(by, s.h - hei - 2));
-      ctx.fillStyle = 'rgba(14,17,22,.94)';
-      ctx.strokeStyle = t.line;
+      ctx.fillStyle = t.tipBg;
+      ctx.strokeStyle = t.tipBorder;
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(bx, by, wid, hei, 5); else ctx.rect(bx, by, wid, hei);
       ctx.fill(); ctx.stroke();
@@ -448,7 +452,7 @@
       lines.forEach((l, i) => {
         const ly = by + 12 + i * 14;
         if (l.color) { ctx.fillStyle = l.color; ctx.fillRect(bx + 7, ly - 4, 7, 7); }
-        ctx.fillStyle = l.color ? t.text : t.dim;
+        ctx.fillStyle = l.color ? t.tipText : t.tipDim;
         ctx.fillText(l.text, bx + (l.color ? 19 : 8), ly);
       });
       ctx.restore();
@@ -2063,25 +2067,62 @@
           ctx.restore();
         } else if (item.model3d.hasOptic) {
           const ret = g3d.lastReticle;
+          const kind = (ret && ret.kind) || item.model3d.opticKind || 'reddot';
           const rx = ret ? (x0 + ret.x) : sx;
           const ry = ret ? (y0 + ret.y) : sy;
+          const lr = ret ? ret.lensR : 28;
           ctx.save();
           if (ret) {
             ctx.beginPath();
-            ctx.arc(x0 + ret.lensX, y0 + ret.lensY, ret.lensR, 0, Math.PI * 2);
+            ctx.arc(x0 + ret.lensX, y0 + ret.lensY, lr, 0, Math.PI * 2);
             ctx.clip();
           }
-          ctx.fillStyle = color;
-          glow(s, t, color);
-          ctx.globalAlpha = 0.25;
-          ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.beginPath(); ctx.arc(rx, ry, 2.6, 0, Math.PI * 2); ctx.fill();
-          if (t.hot) {
-            ctx.fillStyle = towardWhite(color, t.hot);
-            ctx.beginPath(); ctx.arc(rx, ry, 1.3, 0, Math.PI * 2); ctx.fill();
+          if (kind === 'aperture') {
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.65;
+            ctx.lineWidth = 1.1;
+            const arm = Math.max(12, lr * 0.85);
+            const gap = 3.5;
+            ctx.beginPath();
+            ctx.moveTo(rx - arm, ry); ctx.lineTo(rx - gap, ry);
+            ctx.moveTo(rx + gap, ry); ctx.lineTo(rx + arm, ry);
+            ctx.moveTo(rx, ry - arm); ctx.lineTo(rx, ry - gap);
+            ctx.moveTo(rx, ry + gap); ctx.lineTo(rx, ry + arm);
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.globalAlpha = 0.95;
+            ctx.beginPath(); ctx.arc(rx, ry, 1.8, 0, Math.PI * 2); ctx.fill();
+          } else if (kind === 'telescopic') {
+            const arm = Math.max(16, lr * 1.1);
+            const postGap = Math.max(6, lr * 0.26);
+            ctx.strokeStyle = t.text;
+            ctx.globalAlpha = 0.6;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(rx - arm, ry); ctx.lineTo(rx + arm, ry);
+            ctx.moveTo(rx, ry - arm); ctx.lineTo(rx, ry + arm);
+            ctx.stroke();
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.9;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(rx - arm, ry); ctx.lineTo(rx - postGap, ry);
+            ctx.moveTo(rx + postGap, ry); ctx.lineTo(rx + arm, ry);
+            ctx.moveTo(rx, ry + postGap); ctx.lineTo(rx, ry + arm);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = color;
+            glow(s, t, color);
+            ctx.globalAlpha = 0.25;
+            ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.beginPath(); ctx.arc(rx, ry, 2.6, 0, Math.PI * 2); ctx.fill();
+            if (t.hot) {
+              ctx.fillStyle = towardWhite(color, t.hot);
+              ctx.beginPath(); ctx.arc(rx, ry, 1.3, 0, Math.PI * 2); ctx.fill();
+            }
+            glow(s, t, null);
           }
-          glow(s, t, null);
           ctx.restore();
         }
       } else if (!ads) {

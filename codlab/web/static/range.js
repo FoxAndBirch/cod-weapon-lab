@@ -9,6 +9,8 @@
  *   Left click      fire (hold for full-auto, click for semi/burst)
  *   Right click     aim down sights (exact adsTransInTime / adsTransOutTime)
  *   R               reload (exact reloadTime / reloadEmptyTime)
+ *   C / Z / Space   crouch / prone / stand (Ctrl also toggles prone)
+ *   [ / ]           move spray wall closer / farther (5m–40m)
  */
 (function (global) {
   'use strict';
@@ -21,6 +23,10 @@
   const BURST_COOLDOWN = 0.2;
   const UNITS_PER_M = 39.3700787;
   const DEG = Math.PI / 180;
+  const STANCE_VIEW_HEIGHT = { stand: 60.0, crouch: 40.0, prone: 11.0 }; // exact iw5mp.exe 0x438950
+  const WALL_ANG = -27 * DEG;
+  const WALL_DIST_MIN = 5;
+  const WALL_DIST_MAX = 40;
 
   function num(s, k, def) {
     const v = s && s[k];
@@ -193,6 +199,20 @@
       this.prevCamPitch = 0;
       this.bobT = 0;
 
+      // Player stance (exact iw5mp.exe 0x438950 / 0x439350 / 0x4397d0)
+      this.stance = 'stand';
+      this.viewHeightU = STANCE_VIEW_HEIGHT.stand;
+      this.idleStanceScale = 1.0;
+      this.weapIdleTimeMs = 0;
+      this.adsHoldTime = 0;
+      this.curIdleAmt = 0;
+      this.idleSwayX = 0;
+      this.idleSwayY = 0;
+      this.stanceOfs = [0, 0, 0]; // [F, R, U] CoD inches
+      this.onStanceChange = this.opts.onStanceChange || null;
+      this.onWallDistChange = this.opts.onWallDistChange || null;
+      this._ctrlAlone = false;
+
       // Exact 5 ms engine recoil & weapon timers
       this.adsFrac = 0;
       this.viewAngles = [0, 0, 0]; // engine pitch (+down), yaw (+left), roll
@@ -215,19 +235,8 @@
       this.hitmarker = { age: 9, head: false, kill: false };
       this.popups = [];
       this.wallHits = [];
-      // Spray wall at exact 12m distance angled -27 deg left, perpendicular to player.
-      const wallAng = -27 * DEG;
-      const wallDist = 12.0;
-      this.wall = {
-        dist: wallDist,
-        cx: Math.sin(wallAng) * wallDist,
-        cy: 1.50,
-        cz: Math.cos(wallAng) * wallDist,
-        nx: -Math.sin(wallAng), nz: -Math.cos(wallAng), // unit normal toward player
-        ux: Math.cos(wallAng),  uz: -Math.sin(wallAng), // unit right tangent along wall
-        halfW: 1.65,
-        halfH: 1.40,
-      };
+      // Spray wall angled -27 deg left, perpendicular to player (movable 5m..40m).
+      this.wall = this._makeWall(12.0);
       this.totalFired = 0;
       this.totalHits = 0;
       this.totalHead = 0;
@@ -238,6 +247,85 @@
 
       this._frame = this._frame.bind(this);
       this._wireEvents();
+    }
+
+    _makeWall(distM) {
+      const d = Math.max(WALL_DIST_MIN, Math.min(WALL_DIST_MAX, Math.round(Number(distM) || 12)));
+      return {
+        dist: d,
+        cx: Math.sin(WALL_ANG) * d,
+        cy: 1.50,
+        cz: Math.cos(WALL_ANG) * d,
+        nx: -Math.sin(WALL_ANG), nz: -Math.cos(WALL_ANG), // unit normal toward player
+        ux: Math.cos(WALL_ANG),  uz: -Math.sin(WALL_ANG), // unit right tangent along wall
+        halfW: 1.65,
+        halfH: 1.40,
+      };
+    }
+
+    setWallDistance(distM) {
+      const prev = this.wall ? this.wall.dist : 12;
+      this.wall = this._makeWall(distM);
+      if (this.wall.dist !== prev && typeof this.onWallDistChange === 'function') {
+        this.onWallDistChange(this.wall.dist);
+      }
+      if (!this.raf && this.active) this._kick();
+      return this.wall.dist;
+    }
+
+    setStance(stance) {
+      const next = (stance === 'crouch' || stance === 'prone') ? stance : 'stand';
+      if (next === 'prone' && this.stats && this.stats.blocksProne) {
+        this.audio.click();
+        return this.stance;
+      }
+      if (next !== this.stance) {
+        this.stance = next;
+        if (typeof this.onStanceChange === 'function') this.onStanceChange(this.stance);
+      }
+      if (!this.raf && this.active) this._kick();
+      return this.stance;
+    }
+
+    toggleCrouch() {
+      return this.setStance(this.stance === 'crouch' ? 'stand' : 'crouch');
+    }
+
+    toggleProne() {
+      return this.setStance(this.stance === 'prone' ? 'stand' : 'prone');
+    }
+
+    _eyeY() {
+      return this.viewHeightU / UNITS_PER_M;
+    }
+
+    /** Exact iw5mp.exe 0x438950 stance-interpolated hipfire spread bounds [min, max]. */
+    _stanceSpreadBounds() {
+      const s = this.stats;
+      const vh = this.viewHeightU;
+      if (vh <= 40.0) {
+        const t = Math.max(0, Math.min(1, (vh - 11.0) / 29.0));
+        return [
+          s.hipSpreadProneMin + (s.hipSpreadDuckedMin - s.hipSpreadProneMin) * t,
+          s.hipSpreadProneMax + (s.hipSpreadDuckedMax - s.hipSpreadProneMax) * t,
+        ];
+      }
+      const t = Math.max(0, Math.min(1, (vh - 40.0) / 20.0));
+      return [
+        s.hipSpreadDuckedMin + (s.hipSpreadStandMin - s.hipSpreadDuckedMin) * t,
+        s.hipSpreadDuckedMax + (s.hipSpreadStandMax - s.hipSpreadDuckedMax) * t,
+      ];
+    }
+
+    _stanceDecayScale() {
+      const s = this.stats;
+      const vh = this.viewHeightU;
+      if (vh <= 40.0) {
+        const t = Math.max(0, Math.min(1, (vh - 11.0) / 29.0));
+        return s.hipSpreadProneDecay + (s.hipSpreadDuckedDecay - s.hipSpreadProneDecay) * t;
+      }
+      const t = Math.max(0, Math.min(1, (vh - 40.0) / 20.0));
+      return s.hipSpreadDuckedDecay + (1.0 - s.hipSpreadDuckedDecay) * t;
     }
 
     _initTargets() {
@@ -310,16 +398,22 @@
       const rech = bolt ? Math.max(0, num(s, 'rechamberTime', 0)) : 0;
       const hipStandMin = Math.max(0, num(s, 'hipSpreadStandMin', 2.0));
       const hipStandMax = Math.max(hipStandMin, num(s, 'hipSpreadStandMax', num(s, 'hipSpreadMax', 6.0)));
+      const hipDuckedMin = Math.max(0, num(s, 'hipSpreadDuckedMin', hipStandMin));
+      const hipDuckedMax = Math.max(hipDuckedMin, num(s, 'hipSpreadDuckedMax', hipStandMax));
+      const hipProneMin = Math.max(0, num(s, 'hipSpreadProneMin', hipDuckedMin));
+      const hipProneMax = Math.max(hipProneMin, num(s, 'hipSpreadProneMax', hipDuckedMax));
       const dmg = Math.max(1, num(s, 'damage', 35));
       const minDmg = Math.max(1, num(s, 'minDamage', dmg));
       const maxRange = Math.max(1, num(s, 'maxDamageRange', 1000));
       const minRange = Math.max(maxRange, num(s, 'minDamageRange', maxRange + 500));
 
       this.stats = {
+        category: String(spec.category || '').toLowerCase(),
         clipSize: clip,
         fireTime: ft,
         cycleTime: ft + rech,
         boltAction: bolt,
+        blocksProne: flag(s, 'blocksProne'),
         burstCount: burstSize(s.fireType),
         semiAuto: isSemiAuto(s.fireType) || bolt,
         pellets: Math.max(1, Math.round(num(s, 'shotCount', 1) || 1)),
@@ -354,12 +448,32 @@
         hipRedPct: num(s, 'hipGunKickReducedKickPercent', 100),
         adsRedBullets: Math.max(0, Math.round(num(s, 'adsGunKickReducedKickBullets', 0))),
         adsRedPct: num(s, 'adsGunKickReducedKickPercent', 100),
-        // Spread
-        hipSpreadMin: hipStandMin,
-        hipSpreadMax: hipStandMax,
+        // Spread (standing / crouched / prone)
+        hipSpreadStandMin: hipStandMin,
+        hipSpreadStandMax: hipStandMax,
+        hipSpreadDuckedMin: hipDuckedMin,
+        hipSpreadDuckedMax: hipDuckedMax,
+        hipSpreadProneMin: hipProneMin,
+        hipSpreadProneMax: hipProneMax,
+        hipSpreadDuckedDecay: Math.max(0.05, num(s, 'hipSpreadDuckedDecay', 1.0)),
+        hipSpreadProneDecay: Math.max(0.05, num(s, 'hipSpreadProneDecay', 1.0)),
         adsSpread: Math.max(0, num(s, 'adsSpread', 0)),
         spreadFireAdd: Math.max(0, num(s, 'hipSpreadFireAdd', 0.2)),
         spreadDecay: Math.max(0, num(s, 'hipSpreadDecayRate', 4.0)),
+        // Idle breathing sway & stance factors (0x4391b0 / 0x439350)
+        hipIdleAmount: Math.max(0, num(s, 'hipIdleAmount', 15.0)),
+        hipIdleSpeed: Math.max(0.1, num(s, 'hipIdleSpeed', 5.0)),
+        adsIdleAmount: Math.max(0, num(s, 'adsIdleAmount', 35.0)),
+        adsIdleSpeed: Math.max(0.1, num(s, 'adsIdleSpeed', 1.25)),
+        adsIdleLerpStartTime: Math.max(0, num(s, 'adsIdleLerpStartTime', 0.35)),
+        adsIdleLerpTime: Math.max(0, num(s, 'adsIdleLerpTime', 6.0)),
+        idleCrouchFactor: Math.max(0, num(s, 'idleCrouchFactor', 1.0)),
+        idleProneFactor: Math.max(0, num(s, 'idleProneFactor', 0.4)),
+        // Hipfire stance viewmodel offsets (0x4397d0)
+        duckedOfs: [num(s, 'duckedOfsF', 0), num(s, 'duckedOfsR', 0.8), num(s, 'duckedOfsU', 0)],
+        proneOfs: [num(s, 'proneOfsF', -2.0), num(s, 'proneOfsR', 1.5), num(s, 'proneOfsU', 0)],
+        posMoveRate: Math.max(1.0, num(s, 'posMoveRate', 6.0)),
+        posProneMoveRate: Math.max(1.0, num(s, 'posProneMoveRate', 25.0)),
         // Damage & MW3 body-zone / limb multipliers
         damage: dmg,
         minDamage: minDmg,
@@ -387,6 +501,10 @@
         adsSwayHorizScale: num(s, 'adsSwayHorizScale', 0.14),
         adsSwayVertScale: num(s, 'adsSwayVertScale', 0.25),
       };
+      if (this.stats.blocksProne && this.stance === 'prone') {
+        this.stance = 'crouch';
+        if (typeof this.onStanceChange === 'function') this.onStanceChange(this.stance);
+      }
       if (!sameGun) {
         this.ammo = clip;
         this.magShotIdx = 0;
@@ -458,6 +576,11 @@
       c.addEventListener('mousedown', (e) => {
         if (!this.active) return;
         e.preventDefault();
+        // Blur any focused toolbar slider/button so range hotkeys (X, C, Z, R, Space)
+        // are never swallowed by a previously-dragged <input type="range">.
+        if (document.activeElement && document.activeElement !== c && typeof document.activeElement.blur === 'function') {
+          document.activeElement.blur();
+        }
         if (e.button === 0) {
           if (!this.locked && c.requestPointerLock) {
             try {
@@ -501,16 +624,52 @@
       });
       document.addEventListener('pointerlockchange', () => {
         this.locked = document.pointerLockElement === c;
-        if (!this.locked) { this.lmb = false; this.rmb = false; }
+        if (this.locked) {
+          if (document.activeElement && document.activeElement !== c && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
+        } else {
+          this.lmb = false;
+          this.rmb = false;
+        }
       });
       global.addEventListener('keydown', (e) => {
         if (!this.active) return;
-        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+        if (!this.locked && e.target) {
+          const tag = e.target.tagName;
+          const tp = String(e.target.type || '').toLowerCase();
+          if (tag === 'TEXTAREA' || tag === 'SELECT'
+              || (tag === 'INPUT' && tp !== 'range' && tp !== 'checkbox' && tp !== 'radio' && tp !== 'button')) {
+            return;
+          }
+        }
+        if (e.key === 'Control') {
+          if (!e.repeat) this._ctrlAlone = true;
+          return;
+        }
+        this._ctrlAlone = false;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
         const k = e.key.toLowerCase();
-        if (k === 'r') { e.preventDefault(); this.startReload(); }
-        else if (k === 'q') { this.adsToggle = !this.adsToggle; }
-        else if (k === 'x') { this.clearWall(); }
-        else if (k === 'c') { this.resetRange(); }
+        const code = e.code || '';
+        const step = e.shiftKey ? 5 : 1;
+        if (k === 'r' || code === 'KeyR') { e.preventDefault(); this.startReload(); }
+        else if (k === 'q' || code === 'KeyQ') { this.adsToggle = !this.adsToggle; }
+        else if (k === 'c' || code === 'KeyC') { e.preventDefault(); this.toggleCrouch(); }
+        else if (k === 'z' || code === 'KeyZ') { e.preventDefault(); this.toggleProne(); }
+        else if (e.key === ' ' || code === 'Space') {
+          if (this.stance !== 'stand') { e.preventDefault(); this.setStance('stand'); }
+        }
+        else if (k === '[' || k === '-') { e.preventDefault(); this.setWallDistance(this.wall.dist - step); }
+        else if (k === ']' || k === '=') { e.preventDefault(); this.setWallDistance(this.wall.dist + step); }
+        else if (k === 'x' || code === 'KeyX') { e.preventDefault(); this.clearWall(); }
+        else if (e.key === 'Backspace') { e.preventDefault(); this.resetRange(); }
+      });
+      global.addEventListener('keyup', (e) => {
+        if (!this.active) return;
+        if (e.key === 'Control' && this._ctrlAlone) {
+          this._ctrlAlone = false;
+          this.toggleProne();
+        }
       });
     }
 
@@ -605,10 +764,51 @@
         }
       }
 
-      // Visual timers
+      // Visual timers & stance transitions (0x438950 / 0x439350 / 0x4397d0)
       this.bobT += dtTotal;
       this.lastShotAge += dtTotal;
       this.hitmarker.age += dtTotal;
+
+      const tgtVh = STANCE_VIEW_HEIGHT[this.stance] || 60.0;
+      if (this.viewHeightU !== tgtVh) {
+        const rateU = (this.stance === 'prone' || this.viewHeightU < 40.0) ? 80.0 : 95.0;
+        const step = rateU * dtTotal;
+        if (Math.abs(tgtVh - this.viewHeightU) <= step) this.viewHeightU = tgtVh;
+        else this.viewHeightU += Math.sign(tgtVh - this.viewHeightU) * step;
+      }
+      const tgtOfs = this.stance === 'prone' ? s.proneOfs : (this.stance === 'crouch' ? s.duckedOfs : [0, 0, 0]);
+      const ofsRate = this.stance === 'prone' ? s.posProneMoveRate : s.posMoveRate;
+      const ofsK = 1 - Math.exp(-Math.max(4, ofsRate) * dtTotal);
+      for (let i = 0; i < 3; i++) {
+        this.stanceOfs[i] += (tgtOfs[i] - this.stanceOfs[i]) * ofsK;
+      }
+      const tgtIdleScale = this.stance === 'prone' ? s.idleProneFactor
+        : (this.stance === 'crouch' ? s.idleCrouchFactor : 1.0);
+      if (this.idleStanceScale !== tgtIdleScale) {
+        const step = 0.5 * dtTotal; // exact iw5mp.exe 0x439350 ramp rate
+        if (Math.abs(tgtIdleScale - this.idleStanceScale) <= step) this.idleStanceScale = tgtIdleScale;
+        else this.idleStanceScale += Math.sign(tgtIdleScale - this.idleStanceScale) * step;
+      }
+      // Exact iw5mp.exe 0x42c0b0 + 0x42c1d0 + 0x4391b0 + 0x439350 idle sway:
+      // weapIdleTimeMs advances by dt_ms * idleSpeed; pitch uses 0.001 rad/ms,
+      // yaw uses 0.0007 rad/ms; ADS idle ramps over adsIdleLerpStartTime..+adsIdleLerpTime.
+      const idleSpeed = s.hipIdleSpeed + (s.adsIdleSpeed - s.hipIdleSpeed) * this.adsFrac;
+      this.weapIdleTimeMs += dtTotal * 1000.0 * idleSpeed;
+      if (this.adsFrac >= 0.999) this.adsHoldTime += dtTotal;
+      else this.adsHoldTime = 0;
+      let tgtIdleAmt = 0;
+      if (this.adsFrac >= 0.999) {
+        const lerp = s.adsIdleLerpTime > 0
+          ? Math.max(0, Math.min(1, (this.adsHoldTime - s.adsIdleLerpStartTime) / s.adsIdleLerpTime))
+          : 1.0;
+        tgtIdleAmt = lerp * s.adsIdleAmount;
+      } else if (this.adsFrac <= 0.001) {
+        tgtIdleAmt = s.hipIdleAmount;
+      }
+      this.curIdleAmt += (tgtIdleAmt - this.curIdleAmt) * Math.min(1, dtTotal * 16);
+      const idleDeg = this.curIdleAmt * this.idleStanceScale * 0.01;
+      this.idleSwayY = Math.sin(this.weapIdleTimeMs * 0.0010) * idleDeg;
+      this.idleSwayX = Math.sin(this.weapIdleTimeMs * 0.0007) * idleDeg;
 
       // Update strafing target & respawns
       if (this.strafe) this.strafeT += dtTotal;
@@ -675,8 +875,8 @@
         this._advanceGunKickAxis(1, dt, s.gunMaxYaw, gAccel, gSMax, gSDec, gStDec);
       }
 
-      // Hipfire spread decay
-      this.spreadScale = Math.max(0, this.spreadScale - s.spreadDecay * dtTotal);
+      // Hipfire spread decay (scaled by stance decay factor: 1.0 / ducked / prone)
+      this.spreadScale = Math.max(0, this.spreadScale - s.spreadDecay * this._stanceDecayScale() * dtTotal);
 
       // Exact iw5mp.exe BG_CalculateWeaponMovement_Sway (0x439ea0 + 0x43a830):
       // Measures frame-to-frame camera angle delta (mouse turn + view kick!) and
@@ -715,10 +915,14 @@
       this.swayOffY = stepSway(this.swayOffY, tgtOffY);
     }
 
-    _currentConeDeg() {
+    _currentConeDeg(forCrosshair = false) {
       const s = this.stats;
-      const hip = s.hipSpreadMin + (s.hipSpreadMax - s.hipSpreadMin) * this.spreadScale;
-      return hip + (s.adsSpread - hip) * this.adsFrac;
+      const [lo, hi] = this._stanceSpreadBounds();
+      const hip = lo + (hi - lo) * this.spreadScale;
+      if (forCrosshair) return hip;
+      // Exact iw5mp.exe 0x530920: ads cone blends adsSpread -> hi by spreadScale.
+      const ads = s.adsSpread + (hi - s.adsSpread) * this.spreadScale;
+      return hip + (ads - hip) * this.adsFrac;
     }
 
     _fireRound() {
@@ -726,9 +930,12 @@
       const fullyAds = this.adsFrac >= 0.999;
 
       // Shot leaves BEFORE this shot's own kick advances time (exact engine order!)
-      const aimYaw = this.yaw - this.viewAngles[1] + (this.adsFrac > 0.01 ? -this.gunAngles[1] * this.adsFrac : 0);
-      const aimPitch = this.pitch - this.viewAngles[0] + (this.adsFrac > 0.01 ? -this.gunAngles[0] * this.adsFrac : 0);
-      const cone = this._currentConeDeg();
+      // Exact iw5mp.exe 0x47bc80: in ADS, bullet follows gunAngles + swayAngles + idleAngles.
+      const aimYaw = this.yaw - this.viewAngles[1]
+        + (this.adsFrac > 0.01 ? (-this.gunAngles[1] + this.swayX + this.idleSwayX) * this.adsFrac : 0);
+      const aimPitch = this.pitch - this.viewAngles[0]
+        + (this.adsFrac > 0.01 ? (-this.gunAngles[0] + this.swayY + this.idleSwayY) * this.adsFrac : 0);
+      const cone = this._currentConeDeg(false);
 
       this.totalFired++;
       const isSpread = s.pellets > 1;
@@ -816,10 +1023,16 @@
       }
       this.audio.shot(this.silenced);
 
-      // Apply exact BG_WeaponFireRecoil impulse
+      // Apply exact BG_WeaponFireRecoil impulse (+ stock MW3 _weapons.gsc LMG/Sniper stance recoil scale)
       const redB = fullyAds ? s.adsRedBullets : s.hipRedBullets;
       const redP = fullyAds ? s.adsRedPct : s.hipRedPct;
-      const scale = this.magShotIdx < redB ? redP * 0.01 : 1.0;
+      let stanceRecoilScale = 1.0;
+      if (s.category === 'lmg' || s.category === 'mg') {
+        stanceRecoilScale = this.stance === 'prone' ? 0.60 : (this.stance === 'crouch' ? 0.90 : 1.0);
+      } else if (s.category === 'sniper') {
+        stanceRecoilScale = this.stance === 'prone' ? 0.40 : (this.stance === 'crouch' ? 0.70 : 1.0);
+      }
+      const scale = (this.magShotIdx < redB ? redP * 0.01 : 1.0) * stanceRecoilScale;
 
       const vpRange = fullyAds ? s.adsPitch : s.hipPitch;
       const vyRange = fullyAds ? s.adsYaw : s.hipYaw;
@@ -885,7 +1098,7 @@
 
     /** Exact iw5mp.exe 0x4f6890 guaranteed cone pellet for spread weapons. */
     _traceConePellet(aimYawDeg, aimPitchDeg, coneDeg, maxTraceM) {
-      const eyeY = 1.50;
+      const eyeY = this._eyeY();
       const ry = aimYawDeg * DEG, rp = aimPitchDeg * DEG;
       const ax = Math.sin(ry) * Math.cos(rp);
       const ay = Math.sin(rp);
@@ -922,16 +1135,34 @@
     }
 
     _traceShot(shotYawDeg, shotPitchDeg, maxTraceM = 208.0, deferApply = false) {
-      // Ray from eye (0, 1.50, 0) along (sin(y)*cos(p), sin(p), cos(y)*cos(p))
+      // Ray from eye (0, eyeY, 0) along (sin(y)*cos(p), sin(p), cos(y)*cos(p))
       const ry = shotYawDeg * DEG;
       const rp = shotPitchDeg * DEG;
       const dx = Math.sin(ry) * Math.cos(rp);
       const dy = Math.sin(rp);
       const dz = Math.cos(ry) * Math.cos(rp);
       if (dz <= 0.05) return { hit: false };
-      const eyeY = 1.50;
+      const eyeY = this._eyeY();
 
-      // Check soldiers nearest-first on their camera-facing vertical billboard plane
+      // Check perpendicular spray wall plane first to compute its hit distance tw
+      const W = this.wall;
+      let wallHit = null;
+      const wDenom = dx * W.nx + dz * W.nz;
+      if (wDenom < -0.05) {
+        const tw = (W.cx * W.nx + W.cz * W.nz) / wDenom;
+        if (tw > 0.25 && tw <= maxTraceM) {
+          const wx = dx * tw;
+          const wy = eyeY + dy * tw;
+          const wz = dz * tw;
+          const u = (wx - W.cx) * W.ux + (wz - W.cz) * W.uz;
+          const v = wy - W.cy;
+          if (Math.abs(u) <= W.halfW && Math.abs(v) <= W.halfH) {
+            wallHit = { tw, u, v };
+          }
+        }
+      }
+
+      // Check soldiers nearest-first; stop if the spray wall is in front of a soldier
       const ordered = this.targets.slice().sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
       for (const tg of ordered) {
         if (tg.deadRem > 0) continue;
@@ -942,6 +1173,7 @@
         if (denom <= 0.05) continue;
         const t = dist / denom;
         if (t > maxTraceM) continue;
+        if (wallHit && wallHit.tw < t) break;
         const hx = dx * t;
         const hy = eyeY + dy * t;
         const hz = dz * t;
@@ -981,22 +1213,9 @@
         return { hit: true, head: zone.region === 'head', kill };
       }
 
-      // Check perpendicular spray wall plane at 12 m
-      const W = this.wall;
-      const denom = dx * W.nx + dz * W.nz;
-      if (denom < -0.05) {
-        const tw = (W.cx * W.nx + W.cz * W.nz) / denom;
-        if (tw > 0.25 && tw <= maxTraceM) {
-          const wx = dx * tw;
-          const wy = eyeY + dy * tw;
-          const wz = dz * tw;
-          const u = (wx - W.cx) * W.ux + (wz - W.cz) * W.uz;
-          const v = wy - W.cy;
-          if (Math.abs(u) <= W.halfW && Math.abs(v) <= W.halfH) {
-            this.wallHits.push({ wx, wy, wz });
-            if (this.wallHits.length > 200) this.wallHits.shift();
-          }
-        }
+      if (wallHit) {
+        this.wallHits.push({ u: wallHit.u, v: wallHit.v });
+        if (this.wallHits.length > 200) this.wallHits.shift();
       }
       return { hit: false };
     }
@@ -1016,7 +1235,7 @@
       const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
       const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
       const cr = Math.cos(camRoll), sr = Math.sin(camRoll);
-      const eyeY = 1.50;
+      const eyeY = this._eyeY();
 
       const project = (wx, wy, wz) => {
         const rx = wx;
@@ -1072,7 +1291,7 @@
       ctx.fillStyle = t.plot;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. 3D perspective shooting bay wireframe (floor grid, walls, yardage markers)
+      // 2. 3D perspective shooting bay wireframe (floor grid, walls, yardage markers, wall rail)
       const line3d = (x1, y1, z1, x2, y2, z2) => {
         const a = P(x1, y1, z1), b = P(x2, y2, z2);
         if (!a || !b) return;
@@ -1082,20 +1301,22 @@
       ctx.strokeStyle = t.lineSoft;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let x = -10; x <= 10; x += 2) line3d(x, 0, 2, x, 0, 42);
-      for (let z = 4; z <= 42; z += 2) line3d(-10, 0, z, 10, 0, z);
+      for (let x = -18; x <= 10; x += 2) line3d(x, 0, 2, x, 0, 42);
+      for (let z = 4; z <= 42; z += 2) line3d(-18, 0, z, 10, 0, z);
       // Side walls & backstop
-      line3d(-10, 0, 42, -10, 4.2, 42);
+      line3d(-18, 0, 42, -18, 4.2, 42);
       line3d(10, 0, 42, 10, 4.2, 42);
-      line3d(-10, 4.2, 42, 10, 4.2, 42);
-      line3d(-10, 4.2, 2, -10, 4.2, 42);
+      line3d(-18, 4.2, 42, 10, 4.2, 42);
+      line3d(-18, 4.2, 2, -18, 4.2, 42);
       line3d(10, 4.2, 2, 10, 4.2, 42);
       ctx.stroke();
 
-      // Highlight 10m / 20m / 35m distance lines
+      // Floor rail showing spray-wall track (5m..40m along -27 deg)
       ctx.strokeStyle = t.line;
       ctx.beginPath();
       for (const z of [10, 20, 35]) line3d(-10, 0, z, 10, 0, z);
+      line3d(Math.sin(WALL_ANG) * WALL_DIST_MIN, 0.01, Math.cos(WALL_ANG) * WALL_DIST_MIN,
+             Math.sin(WALL_ANG) * WALL_DIST_MAX, 0.01, Math.cos(WALL_ANG) * WALL_DIST_MAX);
       ctx.stroke();
       ctx.font = t.mono;
       ctx.fillStyle = t.faint;
@@ -1105,64 +1326,76 @@
         const m = P(0, 0.02, z);
         if (m) ctx.fillText(z + 'm', m.x, m.y + 3);
       }
-
-      // 3. Recoil spray-pattern wall panel (12 m, perpendicular to player)
-      const W = this.wall;
-      const wallPt = (u, v) => P(W.cx + u * W.ux, W.cy + v, W.cz + u * W.uz);
-      const tl = wallPt(-W.halfW, W.halfH), tr = wallPt(W.halfW, W.halfH);
-      const br = wallPt(W.halfW, -W.halfH), bl = wallPt(-W.halfW, -W.halfH);
-      if (tl && tr && br && bl) {
-        ctx.fillStyle = t.lineSoft;
-        ctx.globalAlpha = 0.55;
-        ctx.beginPath();
-        ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y); ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y);
-        ctx.closePath(); ctx.fill();
-        ctx.globalAlpha = 0.9;
-        ctx.strokeStyle = t.dim;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        // True 3D projected bullseye rings & crosshairs on the wall plane
-        ctx.strokeStyle = t.faint;
-        ctx.lineWidth = 1;
-        for (const r of [0.22, 0.52, 0.88]) {
-          ctx.beginPath();
-          let started = false;
-          for (let i = 0; i <= 36; i++) {
-            const a = (i / 36) * Math.PI * 2;
-            const q = wallPt(Math.cos(a) * r, Math.sin(a) * r);
-            if (!q) { started = false; continue; }
-            if (!started) { ctx.moveTo(q.x, q.y); started = true; } else ctx.lineTo(q.x, q.y);
-          }
-          ctx.stroke();
-        }
-        const hL = wallPt(-0.95, 0), hR = wallPt(0.95, 0);
-        const vB = wallPt(0, -0.95), vT = wallPt(0, 0.95);
-        ctx.beginPath();
-        if (hL && hR) { ctx.moveTo(hL.x, hL.y); ctx.lineTo(hR.x, hR.y); }
-        if (vB && vT) { ctx.moveTo(vB.x, vB.y); ctx.lineTo(vT.x, vT.y); }
-        ctx.stroke();
-        const topMid = wallPt(0, W.halfH);
-        if (topMid) {
-          ctx.fillStyle = t.dim;
-          ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-          ctx.fillText('SPRAY WALL · 12m (X clear)', topMid.x, topMid.y - 4);
-        }
-        ctx.globalAlpha = 1;
-        for (const hpt of this.wallHits) {
-          const hp = P(hpt.wx, hpt.wy, hpt.wz);
-          if (!hp) continue;
-          ctx.fillStyle = t.accent;
-          ctx.beginPath(); ctx.arc(hp.x, hp.y, Math.max(1.8, 0.024 * hp.scale), 0, Math.PI * 2); ctx.fill();
-        }
-      }
       ctx.restore();
 
-      // 4. Draw 3D soldier targets (farthest first for proper painter order)
-      const sortedTargets = this.targets.slice().sort((a, b) => b.z - a.z);
-      for (const tg of sortedTargets) {
+      // 3 & 4. Draw spray wall and 3D soldier targets in proper back-to-front depth order
+      const W = this.wall;
+      const drawWall = () => {
+        ctx.save();
+        const wallPt = (u, v) => P(W.cx + u * W.ux, W.cy + v, W.cz + u * W.uz);
+        const tl = wallPt(-W.halfW, W.halfH), tr = wallPt(W.halfW, W.halfH);
+        const br = wallPt(W.halfW, -W.halfH), bl = wallPt(-W.halfW, -W.halfH);
+        if (tl && tr && br && bl) {
+          ctx.fillStyle = t.lineSoft;
+          ctx.globalAlpha = 0.65;
+          ctx.beginPath();
+          ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y); ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y);
+          ctx.closePath(); ctx.fill();
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = t.dim;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          // Support legs to floor
+          const legL0 = P(W.cx - W.halfW * 0.75 * W.ux, 0, W.cz - W.halfW * 0.75 * W.uz);
+          const legL1 = wallPt(-W.halfW * 0.75, -W.halfH);
+          const legR0 = P(W.cx + W.halfW * 0.75 * W.ux, 0, W.cz + W.halfW * 0.75 * W.uz);
+          const legR1 = wallPt(W.halfW * 0.75, -W.halfH);
+          ctx.beginPath();
+          if (legL0 && legL1) { ctx.moveTo(legL0.x, legL0.y); ctx.lineTo(legL1.x, legL1.y); }
+          if (legR0 && legR1) { ctx.moveTo(legR0.x, legR0.y); ctx.lineTo(legR1.x, legR1.y); }
+          ctx.stroke();
+          // True 3D projected bullseye rings & crosshairs on the wall plane
+          ctx.strokeStyle = t.faint;
+          ctx.lineWidth = 1;
+          for (const r of [0.22, 0.52, 0.88]) {
+            ctx.beginPath();
+            let started = false;
+            for (let i = 0; i <= 36; i++) {
+              const a = (i / 36) * Math.PI * 2;
+              const q = wallPt(Math.cos(a) * r, Math.sin(a) * r);
+              if (!q) { started = false; continue; }
+              if (!started) { ctx.moveTo(q.x, q.y); started = true; } else ctx.lineTo(q.x, q.y);
+            }
+            ctx.stroke();
+          }
+          const hL = wallPt(-0.95, 0), hR = wallPt(0.95, 0);
+          const vB = wallPt(0, -0.95), vT = wallPt(0, 0.95);
+          ctx.beginPath();
+          if (hL && hR) { ctx.moveTo(hL.x, hL.y); ctx.lineTo(hR.x, hR.y); }
+          if (vB && vT) { ctx.moveTo(vB.x, vB.y); ctx.lineTo(vT.x, vT.y); }
+          ctx.stroke();
+          const topMid = wallPt(0, W.halfH);
+          if (topMid) {
+            ctx.font = t.mono;
+            ctx.fillStyle = t.dim;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillText(`SPRAY WALL · ${W.dist}m (X clear · [ ] move)`, topMid.x, topMid.y - 4);
+          }
+          ctx.globalAlpha = 1;
+          for (const hpt of this.wallHits) {
+            const hp = wallPt(hpt.u, hpt.v);
+            if (!hp) continue;
+            ctx.fillStyle = t.accent;
+            ctx.beginPath(); ctx.arc(hp.x, hp.y, Math.max(1.8, 0.024 * hp.scale), 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.restore();
+      };
+
+      const drawTarget = (tg) => {
         const feet = P(tg.x, 0, tg.z);
         const top = P(tg.x, 1.75, tg.z);
-        if (!feet || !top) continue;
+        if (!feet || !top) return;
         const sh = Math.max(10, feet.y - top.y);
         const deadFade = tg.deadRem > 0 ? Math.max(0.12, (tg.deadRem / 0.85) * 0.35) : 1;
 
@@ -1213,7 +1446,12 @@
         ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
         ctx.fillText(tg.label + (tg.deadRem > 0 ? ' · DOWN' : ''), feet.x, by - 3);
         ctx.restore();
-      }
+      };
+
+      const items = this.targets.map((tg) => ({ dist: Math.hypot(tg.x, tg.z), draw: () => drawTarget(tg) }));
+      items.push({ dist: W.dist, draw: drawWall });
+      items.sort((a, b) => b.dist - a.dist);
+      for (const it of items) it.draw();
 
       // 5. Floating damage / kill popups
       ctx.save();
@@ -1251,11 +1489,16 @@
         ? global.GunSight3D.shared() : null;
       const gunRight = -this.gunAngles[1];
       const gunUp = -this.gunAngles[0];
-      const idleBobX = Math.sin(this.bobT * 1.6) * (0.16 - 0.10 * cam.adsT);
-      const idleBobY = Math.cos(this.bobT * 3.2) * (0.10 - 0.07 * cam.adsT);
+      const idleBobX = this.idleSwayX;
+      const idleBobY = this.idleSwayY;
+      // Hipfire stance viewmodel offset fades to 0 by 50% ADS (exact 0x43a830)
+      const hipOfsFade = Math.max(0, 1 - 2 * this.adsFrac);
       const reloadFrac = this.reloadRem > 0 && this.reloadTotal > 0
         ? (1 - this.reloadRem / this.reloadTotal) : 0;
-      if (g3d) {
+      const sniperOverlay = !!(
+        this.adsFrac >= 0.85 && this.model3d && this.model3d.adsOverlayShader && this.reloadRem <= 0
+      );
+      if (g3d && !sniperOverlay) {
         const { hip43, ads43 } = this._fovPair();
         // Scale barrel whip with the gun's actual recoil energy (hard-kicking
         // rifles like AK-47 jump harder than low-kick SMGs/ACR).
@@ -1278,6 +1521,9 @@
           swayY: this.swayY + idleBobY,
           swayOffX: this.swayOffX,
           swayOffY: this.swayOffY,
+          stanceOffF: this.stanceOfs[0] * hipOfsFade,
+          stanceOffR: this.stanceOfs[1] * hipOfsFade,
+          stanceOffU: this.stanceOfs[2] * hipOfsFade,
           fireAnim,
           shotAge: this.lastShotAge,
           barrelKickDeg,
@@ -1288,29 +1534,107 @@
         if (cv3d) ctx.drawImage(cv3d, 0, 0, w, h);
       }
 
-      // 8. Reticle: glowing red dot projected through the 3D optic glass when ADS, or hipfire crosshair
+      // 8. Reticle: sniper scope overlay, 3D optic reticle (red dot / aperture / telescopic), or hipfire crosshair
       const ppd = (h * 0.5) / (cam.vFov * 0.5);
-      if (this.adsFrac > 0.75 && this.model3d && this.model3d.hasOptic && this.reloadRem <= 0) {
+      if (sniperOverlay) {
+        const alpha = Math.min(1, (this.adsFrac - 0.85) / 0.12);
+        const sx = cx + (gunRight + this.swayX + idleBobX) * ppd;
+        const sy = cy - (gunUp + this.swayY + idleBobY) * ppd;
+        const scopeR = Math.min(w, h) * 0.43;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Darkened periphery outside the circular scope aperture.
+        ctx.fillStyle = '#050607';
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.arc(sx, sy, scopeR, 0, Math.PI * 2, true);
+        ctx.fill('evenodd');
+        // Scope rim ring & classic WWII post crosshair.
+        ctx.strokeStyle = t.dim;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, scopeR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx, sy, scopeR, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.strokeStyle = t.text;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(sx - scopeR, sy); ctx.lineTo(sx + scopeR, sy);
+        ctx.moveTo(sx, sy - scopeR); ctx.lineTo(sx, sy + scopeR);
+        ctx.stroke();
+        ctx.strokeStyle = t.accent;
+        ctx.lineWidth = 2.6;
+        const postGap = scopeR * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(sx - scopeR, sy); ctx.lineTo(sx - postGap, sy);
+        ctx.moveTo(sx + postGap, sy); ctx.lineTo(sx + scopeR, sy);
+        ctx.moveTo(sx, sy + postGap); ctx.lineTo(sx, sy + scopeR);
+        ctx.stroke();
+        ctx.restore();
+      } else if (this.adsFrac > 0.75 && this.model3d && this.model3d.hasOptic && this.reloadRem <= 0) {
         const ret = g3d && g3d.lastReticle;
+        const kind = (ret && ret.kind) || this.model3d.opticKind || 'reddot';
         const sx = ret ? ret.x : (cx + (gunRight + this.swayX + idleBobX) * ppd);
         const sy = ret ? ret.y : (cy - (gunUp + this.swayY + idleBobY) * ppd);
         const alpha = (this.adsFrac - 0.75) / 0.25;
+        const lr = ret ? ret.lensR : 28;
         ctx.save();
         if (ret) {
           ctx.beginPath();
-          ctx.arc(ret.lensX, ret.lensY, ret.lensR, 0, Math.PI * 2);
+          ctx.arc(ret.lensX, ret.lensY, lr, 0, Math.PI * 2);
           ctx.clip();
         }
-        ctx.fillStyle = t.accent;
-        ctx.globalAlpha = alpha * 0.28;
-        ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.fill();
-        ctx.globalAlpha = alpha;
-        ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI * 2); ctx.fill();
+        if (kind === 'aperture') {
+          // WaW Aperture Sight: crisp fine crosshair + tiny center aiming dot.
+          ctx.strokeStyle = t.accent;
+          ctx.globalAlpha = alpha * 0.65;
+          ctx.lineWidth = 1.1;
+          const arm = Math.max(12, lr * 0.85);
+          const gap = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(sx - arm, sy); ctx.lineTo(sx - gap, sy);
+          ctx.moveTo(sx + gap, sy); ctx.lineTo(sx + arm, sy);
+          ctx.moveTo(sx, sy - arm); ctx.lineTo(sx, sy - gap);
+          ctx.moveTo(sx, sy + gap); ctx.lineTo(sx, sy + arm);
+          ctx.stroke();
+          ctx.fillStyle = t.accent;
+          ctx.globalAlpha = alpha * 0.95;
+          ctx.beginPath(); ctx.arc(sx, sy, 1.8, 0, Math.PI * 2); ctx.fill();
+        } else if (kind === 'telescopic') {
+          // WaW Telescopic Sight: fine crosshair + thick German three-post stadia.
+          const arm = Math.max(16, lr * 1.1);
+          const postGap = Math.max(6, lr * 0.26);
+          ctx.strokeStyle = t.text;
+          ctx.globalAlpha = alpha * 0.6;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx - arm, sy); ctx.lineTo(sx + arm, sy);
+          ctx.moveTo(sx, sy - arm); ctx.lineTo(sx, sy + arm);
+          ctx.stroke();
+          ctx.strokeStyle = t.accent;
+          ctx.globalAlpha = alpha * 0.9;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(sx - arm, sy); ctx.lineTo(sx - postGap, sy);
+          ctx.moveTo(sx + postGap, sy); ctx.lineTo(sx + arm, sy);
+          ctx.moveTo(sx, sy + postGap); ctx.lineTo(sx, sy + arm);
+          ctx.stroke();
+        } else {
+          // IW5 reflex / red dot.
+          ctx.fillStyle = t.accent;
+          ctx.globalAlpha = alpha * 0.28;
+          ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = alpha;
+          ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.restore();
       }
       if (this.adsFrac < 0.85 && this.reloadRem <= 0) {
         const alpha = Math.max(0, 1 - this.adsFrac / 0.85);
-        const cone = this.stats ? this._currentConeDeg() : 2.0;
+        const cone = this.stats ? this._currentConeDeg(true) : 2.0;
         const gap = Math.max(6, cone * ppd);
         const len = 13;
         ctx.save();
@@ -1366,8 +1690,13 @@
       ctx.fillText(this.weaponLabel, px, py);
       if (this.stats) {
         const rpm = Math.round(60 / this.stats.cycleTime);
+        const stanceLbl = this.stance.toUpperCase();
+        const hipDeg = this._currentConeDeg(true).toFixed(1);
         ctx.fillStyle = t.dim;
-        ctx.fillText(`${rpm} rpm · ADS ${Math.round(this.stats.adsTransIn * 1000)}ms · reload ${this.stats.reloadTime.toFixed(2)}s`, px, py + 15);
+        ctx.fillText(
+          `${rpm} rpm · ADS ${Math.round(this.stats.adsTransIn * 1000)}ms · ${stanceLbl} · hip ${hipDeg}° · wall ${this.wall.dist}m`,
+          px, py + 15
+        );
       }
 
       // Top-right accuracy & last kill TTK
@@ -1397,11 +1726,11 @@
       ctx.font = t.mono;
       if (!this.locked) {
         ctx.fillStyle = t.accent;
-        ctx.fillText('CLICK TO LOCK MOUSE · LMB FIRE · RMB ADS · R RELOAD · C RESET', px, h - py);
+        ctx.fillText('CLICK TO LOCK · LMB FIRE · RMB ADS · C CROUCH · Z/CTRL PRONE · [ ] WALL · R RELOAD', px, h - py);
       } else {
         const fmt = (v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '°';
         ctx.fillStyle = t.dim;
-        ctx.fillText(`ESC UNLOCK · real ${fmt(-this.viewAngles[0])}↑  vis ${fmt(gunUp)}↑`, px, h - py);
+        ctx.fillText(`ESC UNLOCK · ${this.stance.toUpperCase()} · wall ${this.wall.dist}m · real ${fmt(-this.viewAngles[0])}↑  vis ${fmt(gunUp)}↑`, px, h - py);
       }
       ctx.restore();
     }

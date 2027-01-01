@@ -34,6 +34,15 @@
         colour over a second, offset impression in the ghost colour, on a
         transparent canvas so the page shows through.
 
+   blueprint (Ordnance Desk) -- 1945 technical drafting / cyanotype plate.
+     1. Shade smooth surface normals + view Fresnel rim into an offscreen buffer.
+     2. Draw hidden edges as dashed engineering lines (depth GREATER) and
+        visible silhouettes/creases as crisp technical pen strokes (LEQUAL)
+        without CRT bloom or phosphor persistence.
+     3. Composite over Prussian-blue (or X-Ray / 16mm) drafting paper with a
+        dual major/minor architectural grid, 45-degree engineering hatching in
+        recessed faces, and a clean drafting-rule wipe on weapon switches.
+
    Both sway a few degrees on their own, can be dragged, stop drawing when off
    screen or when the tab is hidden, and hold still under
    prefers-reduced-motion. An optional onFrame callback receives the weapon's
@@ -97,6 +106,114 @@ precision mediump float;
 varying float vSide; varying float vSil;
 uniform float uGain;
 void main() { float a = exp(-vSide * vSide * 4.0) * uGain * (0.6 + 0.4 * vSil); gl_FragColor = vec4(a); }`;
+  // Blueprint (Ordnance Desk): technical drafting plate with 45-deg hatching,
+  // crisp un-bloomed pen outlines, and true dashed hidden lines.
+  const BP_SHADE_FS = `
+precision mediump float;
+varying vec3 vN; varying vec3 vW; uniform vec3 uCam; uniform float uDim;
+void main() {
+  vec3 n = normalize(vN);
+  vec3 v = normalize(uCam - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 L = normalize(vec3(-0.42, 0.78, 0.46));
+  float ndl = max(0.0, (dot(n, L) + 0.25) / 1.25);
+  float spec = pow(max(0.0, dot(n, normalize(L + v))), 18.0) * 0.28;
+  float rim = pow(1.0 - max(0.0, dot(n, v)), 2.0);
+  float s = clamp((0.12 + 0.74 * ndl + spec) * uDim, 0.0, 1.0);
+  gl_FragColor = vec4(s, rim * uDim, 0.0, 1.0);
+}`;
+  const BP_LINE_FS = `
+precision mediump float;
+varying float vSil; varying float vAcross; varying float vAlong; varying float vLen;
+uniform float uGain; uniform float uWidth; uniform float uDash; uniform float uDpr;
+void main() {
+  float past = max(0.0, max(-vAlong, vAlong - vLen));
+  float d = sqrt(vAcross * vAcross + past * past);
+  float w = uWidth * (0.72 + 0.48 * vSil);
+  float aa = max(0.55, 0.7 * uDpr);
+  float cov = 1.0 - smoothstep(max(0.0, w - aa), w + aa, d);
+  if (uDash > 0.5) {
+    float period = 7.5 * uDpr;
+    float cyc = mod(vAlong, period) / period;
+    float dash = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.54, cyc));
+    cov *= dash;
+  }
+  float i = cov * uGain * (0.68 + 0.32 * vSil);
+  gl_FragColor = vec4(0.0, 0.0, i, 0.0);
+}`;
+  const BP_SHOW_FS = `
+precision mediump float; varying vec2 vUV;
+uniform sampler2D uTex; uniform sampler2D uOldTex;
+uniform vec3 uBg; uniform vec3 uFill; uniform vec3 uInk; uniform vec3 uGrid;
+uniform vec2 uRes; uniform float uDpr; uniform float uXray; uniform float uSweep;
+float bpHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 bpRender(vec4 s, vec2 px, vec2 uv) {
+  float grain = (bpHash(floor(px / max(1.0, uDpr))) - 0.5) * 0.032;
+  vec2 c = uv - 0.5;
+  float vig = 1.0 - 0.28 * dot(c * vec2(1.15, 1.35), c * vec2(1.15, 1.35));
+  vec3 paper = uBg * (0.94 + 0.14 * vig) + grain;
+
+  // Dual architectural millimeter / inch drafting grid + neat double border
+  float minorSp = 12.0 * uDpr;
+  float majorSp = 60.0 * uDpr;
+  vec2 q = px - 0.5 * uRes;
+  vec2 gMin = abs(mod(q + 0.5 * minorSp, minorSp) - 0.5 * minorSp);
+  vec2 gMaj = abs(mod(q + 0.5 * majorSp, majorSp) - 0.5 * majorSp);
+  float minorL = max(1.0 - smoothstep(0.0, 1.0 * uDpr, gMin.x), 1.0 - smoothstep(0.0, 1.0 * uDpr, gMin.y));
+  float majorL = max(1.0 - smoothstep(0.0, 1.2 * uDpr, gMaj.x), 1.0 - smoothstep(0.0, 1.2 * uDpr, gMaj.y));
+  // Subtle drafting crosshair ticks at major grid intersections
+  float crossTick = (1.0 - smoothstep(0.0, 1.3 * uDpr, gMaj.x)) * (1.0 - smoothstep(0.0, 4.5 * uDpr, gMaj.y))
+                  + (1.0 - smoothstep(0.0, 1.3 * uDpr, gMaj.y)) * (1.0 - smoothstep(0.0, 4.5 * uDpr, gMaj.x));
+  // Inner architectural sheet border
+  vec2 edge = min(px, uRes - px) / uDpr;
+  float minEdge = min(edge.x, edge.y);
+  float frame = (1.0 - smoothstep(0.0, 0.9, abs(minEdge - 6.0))) * 0.52
+              + (1.0 - smoothstep(0.0, 0.8, abs(minEdge - 9.0))) * 0.24;
+  float gridMix = clamp(minorL * 0.16 + majorL * 0.34 + crossTick * 0.22 + frame * 0.55, 0.0, 0.85);
+  vec3 col = mix(paper, uGrid, gridMix);
+
+  float mask = s.a;
+  float shade = s.r;
+  float rim = s.g;
+  float line = clamp(s.b, 0.0, 1.0);
+
+  if (mask > 0.05) {
+    vec2 dp = px / max(1.0, uDpr);
+    if (uXray > 0.5) {
+      // Translucent clinical radiograph: dense along grazing edges, subtle interior
+      float density = clamp(0.14 + rim * 0.58 + (1.0 - shade) * 0.20, 0.0, 0.95);
+      vec3 xrayCol = mix(col, uFill, 0.45) + uInk * density * 0.42;
+      col = mix(col, xrayCol, mask);
+    } else {
+      // Classic cyanotype / archival plate: shaded drafting wash + 45 deg cross-hatching
+      float hatch1 = 1.0 - smoothstep(0.0, 0.9, abs(mod(dp.x + dp.y, 5.2) - 2.6));
+      float hatch2 = 1.0 - smoothstep(0.0, 0.9, abs(mod(dp.x - dp.y + 400.0, 5.2) - 2.6));
+      float hAmt = smoothstep(0.64, 0.36, shade) * hatch1 * 0.24
+                 + smoothstep(0.36, 0.14, shade) * hatch2 * 0.20;
+      float bevelHi = smoothstep(0.68, 0.96, shade) * 0.14 + rim * 0.10;
+      vec3 body = mix(uFill, uBg * 1.18, 0.22 + 0.52 * shade);
+      body = mix(body, uInk, clamp(hAmt + bevelHi, 0.0, 0.48));
+      // Dim grid behind solid drafted metal while preserving paper feel
+      col = mix(col, body, mask * 0.88);
+    }
+  }
+  // Crisp technical ink lines (visible silhouettes + internal creases + dashed hidden edges)
+  col = mix(col, uInk, clamp(line * 0.96, 0.0, 1.0));
+  return col;
+}
+void main() {
+  vec2 px = vUV * uRes;
+  vec3 col = bpRender(texture2D(uTex, vUV), px, vUV);
+  if (uSweep < 0.999) {
+    vec3 oldCol = bpRender(texture2D(uOldTex, vUV), px, vUV);
+    float edge = smoothstep(uSweep - 0.012, uSweep + 0.012, vUV.x);
+    col = mix(col, oldCol, edge);
+    // Crisp drafting T-square rule sweeping across the plate
+    float rule = exp(-pow((vUV.x - uSweep) * uRes.x / (2.0 * uDpr), 2.0));
+    col = mix(col, uInk, rule * 0.82);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
   const DEPTH_VS = `
 attribute vec3 aPos; uniform mat4 uModel; uniform mat4 uViewProj;
 void main() { gl_Position = uViewProj * uModel * vec4(aPos, 1.0); }`;
@@ -394,7 +511,7 @@ void main() {
     constructor(canvas, opts) {
       const o = opts || {};
       this.canvas = canvas;
-      this.mode = o.mode === 'halftone' ? 'halftone' : 'scope';
+      this.mode = o.mode === 'halftone' ? 'halftone' : o.mode === 'blueprint' ? 'blueprint' : 'scope';
       this.onFrame = o.onFrame || null;
       this.pitch = o.pitch || 3.6;
       // The most pictures a second it draws, none if unset. A frame is asked
@@ -409,13 +526,14 @@ void main() {
         if (!this.ok || !this.visible || document.hidden) { this.pace.drop(this._paced); return; }
         // Park continuous sway when unfocused (after phosphor warm-up / active transitions).
         const warming = this.mode === 'scope' ? (this.warmFrames || 0) < 15 : (this.warmFrames || 0) < 2;
-        if (!document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag && !this.fire) {
+        if (!document.hasFocus() && !warming && !this.sw && !this.pr && !this.bpSw && !this.drag && !this.fire) {
           this.pace.drop(this._paced);
           return;
         }
         if (!this.raf) this._frame(now);
       };
       const halftone = this.mode === 'halftone';
+      const blueprint = this.mode === 'blueprint';
       const gl = canvas.getContext('webgl', {
         antialias: false, alpha: halftone, premultipliedAlpha: true, preserveDrawingBuffer: false,
       });
@@ -427,6 +545,10 @@ void main() {
         this.shade = this._program(SHADE_VS, SHADE_FS);
         this.inkline = this._program(LINE_VS, INKLINE_FS);
         this.dots = this._program(QUAD_VS, DOTS_FS);
+      } else if (blueprint) {
+        this.bpShade = this._program(SHADE_VS, BP_SHADE_FS);
+        this.bpLine = this._program(LINE_VS, BP_LINE_FS);
+        this.bpShow = this._program(QUAD_VS, BP_SHOW_FS);
       } else {
         this.line = this._program(LINE_VS, BEAM_FS);
         this.fade = this._program(QUAD_VS, FADE_FS);
@@ -448,6 +570,8 @@ void main() {
       this.model = null;        // {B, basis, tags, box}
       this.fbo = [];
       this.half = [];           // scope: the blooms' three half-size targets
+      this.bpSw = null;         // blueprint: drafting-rule wipe switch
+      this.bpOld = null;        // blueprint: previous frame texture for wipe
       this.levels = null;       // halftone: [lo, hi] of the shading, measured per model
       this.measure = 0;         // frames until the next measurement, 0 = none due
       this.drag = null;
@@ -532,7 +656,7 @@ void main() {
         return b;
       };
       const part = { tris: buf(tri), triCount: idx.length, lines: buf(line), count: E * 6, nrms: null, groups: mesh.groups || null };
-      if (this.mode === 'halftone') part.nrms = buf(this._smoothNormals(pos, idx));
+      if (this.mode === 'halftone' || this.mode === 'blueprint') part.nrms = buf(this._smoothNormals(pos, idx));
       return part;
     }
 
@@ -602,6 +726,10 @@ void main() {
         if (plan && plan.mesh) Object.assign(this.pr, { readyE: e, none: false });
         else if (this.pr.T1 === null) Object.assign(this.pr, { none: true, noneE: e });
         else this.pr = null;
+      }
+      if (this.bpSw) {
+        if (plan && plan.mesh) this.bpSw.t0 = performance.now();
+        else this.bpSw = null;
       }
       if (!plan || !plan.mesh) { this._kick(); return; }
       const mesh = plan.mesh;
@@ -781,6 +909,7 @@ void main() {
     beginSwitch() {
       this.warmFrames = 0;
       if (this.mode === 'halftone') return this._printBegin();
+      if (this.mode === 'blueprint') return this._bpSwitchBegin();
       if (!this.ok || this.mode !== 'scope' || this.still || !this.model || !this.fbo.length
           || !this.visible || document.hidden) return;
       const now = performance.now();
@@ -824,6 +953,26 @@ void main() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.pr = { t0: performance.now(), oldLevels: (this.levels || [0.06, 0.62]).slice(), readyE: null, T1: null,
                   none: false, noneE: 0, blade: null, e: 0 };
+      this._kick();
+      return true;
+    }
+
+    _bpSwitchBegin() {
+      if (!this.ok || this.still || !this.model || !this.fbo.length || !this.visible || document.hidden) return false;
+      const gl = this.gl, src = this.fbo[0];
+      if (!this.bpOld || this.bpOld.w !== src.w || this.bpOld.h !== src.h) {
+        if (this.bpOld) gl.deleteTexture(this.bpOld.tex);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+                              [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        this.bpOld = { tex, w: src.w, h: src.h };
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, src.fb);
+      gl.bindTexture(gl.TEXTURE_2D, this.bpOld.tex);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, src.w, src.h, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.bpSw = { t0: performance.now(), dur: 0.44 };
       this._kick();
       return true;
     }
@@ -939,6 +1088,14 @@ void main() {
         this.ghost = hexRgb(cs.getPropertyValue('--model-ghost'), 'FF3B1F');
         return;
       }
+      if (this.mode === 'blueprint') {
+        this.bg = hexRgb(cs.getPropertyValue('--bp-paper') || cs.getPropertyValue('--chart-inset'), '0F325C');
+        this.fill = hexRgb(cs.getPropertyValue('--bp-fill'), '081E3A');
+        this.ink = hexRgb(cs.getPropertyValue('--bp-ink') || cs.getPropertyValue('--chart-accent'), 'F0F8FF');
+        this.grid = hexRgb(cs.getPropertyValue('--bp-grid') || cs.getPropertyValue('--chart-line'), '3C78B8');
+        this.xray = parseFloat(cs.getPropertyValue('--bp-xray')) || 0;
+        return;
+      }
       this.ink = hexRgb(cs.getPropertyValue('--chart-accent') || cs.getPropertyValue('--fu-phosphor'), '9FE22E');
       this.bg = hexRgb(cs.getPropertyValue('--chart-inset'), '050805');
       this.grid = hexRgb(cs.getPropertyValue('--chart-line'), '1B3510');
@@ -1005,6 +1162,7 @@ void main() {
       window.removeEventListener('focus', this._onVis);
       if (this.ok) {
         for (const p of this.parts) this._drop(p);
+        if (this.bpOld) { this.gl.deleteTexture(this.bpOld.tex); this.bpOld = null; }
         const lose = this.gl.getExtension('WEBGL_lose_context');
         if (lose) lose.loseContext();
       }
@@ -1013,13 +1171,14 @@ void main() {
 
     _targets(w, h) {
       const gl = this.gl;
-      const want = this.mode === 'halftone' ? 1 : 2;
+      const want = this.mode === 'scope' ? 2 : 1;
       if (this.fbo.length === want && this.fbo[0].w === w && this.fbo[0].h === h) return;
       for (const f of this.fbo.concat(this.half)) { gl.deleteFramebuffer(f.fb); gl.deleteTexture(f.tex); }
       if (this.scratch) { gl.deleteFramebuffer(this.scratch.fb); gl.deleteTexture(this.scratch.tex); this.scratch = null; }
       // A switch's points are in the old size's pixels: it ends, the gun shown.
       this.sw = null;
       this.pr = null;
+      this.bpSw = null;
       this.modelGain = 1;
       if (this.depthRb) gl.deleteRenderbuffer(this.depthRb);
       this.depthRb = gl.createRenderbuffer();
@@ -1030,7 +1189,7 @@ void main() {
       const filter = this.mode === 'halftone' ? gl.NEAREST : gl.LINEAR;
       this.fbo = Array.from({ length: want }, () => this._target(w, h, true, filter));
       const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
-      this.half = this.mode === 'halftone' ? [] : [0, 1, 2].map(() => this._target(hw, hh, false, filter));
+      this.half = this.mode === 'scope' ? [0, 1, 2].map(() => this._target(hw, hh, false, filter)) : [];
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.measure = Math.max(this.measure, 2);
     }
@@ -1167,7 +1326,7 @@ void main() {
         const k = 1 - Math.exp(-dt * 5);
         for (const f of ['centre', 'size']) for (let r = 0; r < 3; r++) this.view[f][r] += (this.target[f][r] - this.view[f][r]) * k;
         const m = { basis: this.model.basis, centre: this.view.centre, size: this.view.size };
-        const fit = this.mode === 'halftone' ? 1.04 : 1.12;
+        const fit = this.mode === 'halftone' ? 1.04 : this.mode === 'blueprint' ? 1.32 : 1.12;
         const aspect = w / h;
         const fov = rad(16);
         const half = Math.tan(fov / 2);
@@ -1205,6 +1364,7 @@ void main() {
       }
 
       if (this.mode === 'halftone') this._drawHalftone(pose, w, h, dpr);
+      else if (this.mode === 'blueprint') this._drawBlueprint(pose, w, h, dpr);
       else this._drawScope(pose, w, h, dpr, dt);
 
       if (this.onFrame) this._report(pose, w / dpr, h / dpr);
@@ -1214,8 +1374,8 @@ void main() {
       // to fade, but an empty scope has nothing to redraw after that.
       this.warmFrames = (this.warmFrames || 0) + 1;
       const warming = this.mode === 'scope' ? this.warmFrames < 15 : this.warmFrames < 2;
-      const unfocusedPark = !document.hasFocus() && !warming && !this.sw && !this.pr && !this.drag && !this.fire;
-      const empty = !this.model && !this.sw && !this.pr;
+      const unfocusedPark = !document.hasFocus() && !warming && !this.sw && !this.pr && !this.bpSw && !this.drag && !this.fire;
+      const empty = !this.model && !this.sw && !this.pr && !this.bpSw;
       this.emptySince = empty ? (this.emptySince || now) : 0;
       const emptySettled = empty && now - this.emptySince >= 500;
       const easing = this.view && this.target && Math.abs(this.view.size[0] - this.target.size[0]) > 0.01;
@@ -1515,6 +1675,111 @@ void main() {
       }
     }
 
+    _drawBlueprint(pose, w, h, dpr) {
+      const gl = this.gl;
+      const target = this.fbo[0];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (pose) {
+        // 1. Solid smooth-shaded surface wash + Fresnel rim into R, G, A (depth written)
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.disable(gl.BLEND);
+        const S = this.bpShade;
+        gl.useProgram(S.p);
+        gl.uniformMatrix4fv(S.u.uViewProj, false, pose.vp);
+        gl.uniform3fv(S.u.uCam, pose.cam);
+        gl.enableVertexAttribArray(S.a.aPos);
+        gl.enableVertexAttribArray(S.a.aNrm);
+        for (const [p, m, k] of pose.draws) {
+          gl.uniform1f(S.u.uDim, k);
+          gl.uniformMatrix4fv(S.u.uModel, false, m);
+          gl.bindBuffer(gl.ARRAY_BUFFER, p.tris);
+          gl.vertexAttribPointer(S.a.aPos, 3, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, p.nrms);
+          gl.vertexAttribPointer(S.a.aNrm, 3, gl.FLOAT, false, 0, 0);
+          for (const [first, count] of meshRanges(p, 'tris', !p.mount && this.hasOptic)) {
+            gl.drawArrays(gl.TRIANGLES, first, count);
+          }
+        }
+        gl.disableVertexAttribArray(S.a.aPos);
+        gl.disableVertexAttribArray(S.a.aNrm);
+
+        // 2. Crisp technical pen lines into B channel only:
+        //    - dashed hidden internal edges (GREATER)
+        //    - crisp solid outlines & engineering fold creases (LEQUAL)
+        gl.depthMask(false);
+        gl.colorMask(false, false, true, false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        const L = this.bpLine;
+        gl.useProgram(L.p);
+        gl.uniformMatrix4fv(L.u.uViewProj, false, pose.vp);
+        gl.uniform3fv(L.u.uCam, pose.cam);
+        gl.uniform2f(L.u.uRes, w, h);
+        gl.uniform1f(L.u.uCrease, Math.cos(rad(34)));
+        gl.uniform1f(L.u.uBias, 0.0007);
+        gl.uniform1f(L.u.uDpr, dpr);
+        const F = 14 * 4;
+        const attrs = [['aA', 3, 0], ['aB', 3, 12], ['aN1', 3, 24], ['aN2', 3, 36], ['aCorner', 2, 48]];
+        for (const [n] of attrs) gl.enableVertexAttribArray(L.a[n]);
+        const xrayBoost = this.xray > 0.5 ? 0.56 : 0.36;
+        for (const [fn, gain, halfPx, lineW, dash] of [
+          [gl.GREATER, xrayBoost, 2.2 * dpr, 0.85 * dpr, 1.0],
+          [gl.LEQUAL,  1.0,       2.8 * dpr, 1.25 * dpr, 0.0],
+        ]) {
+          gl.depthFunc(fn);
+          gl.uniform1f(L.u.uHalf, halfPx);
+          gl.uniform1f(L.u.uWidth, lineW);
+          gl.uniform1f(L.u.uDash, dash);
+          for (const [p, m, k] of pose.draws) {
+            gl.uniform1f(L.u.uGain, gain * p.gain * k);
+            gl.uniformMatrix4fv(L.u.uModel, false, m);
+            gl.bindBuffer(gl.ARRAY_BUFFER, p.lines);
+            for (const [n, size, off] of attrs) gl.vertexAttribPointer(L.a[n], size, gl.FLOAT, false, F, off);
+            for (const [first, count] of meshRanges(p, 'edges', !p.mount && this.hasOptic)) {
+              gl.drawArrays(gl.TRIANGLES, first, count);
+            }
+          }
+        }
+        for (const [n] of attrs) gl.disableVertexAttribArray(L.a[n]);
+        gl.disable(gl.BLEND);
+        gl.colorMask(true, true, true, true);
+        gl.disable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+      }
+
+      // 3. Composite drafting sheet + cross-hatching + T-square wipe switch
+      let sweep = 1.0;
+      if (this.bpSw && this.bpOld) {
+        const q = (performance.now() - this.bpSw.t0) / 1000 / this.bpSw.dur;
+        if (q >= 1) this.bpSw = null;
+        else sweep = easeIO(q);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      const P = this.bpShow;
+      gl.useProgram(P.p);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, target.tex);
+      gl.uniform1i(P.u.uTex, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, (this.bpOld && sweep < 0.999) ? this.bpOld.tex : target.tex);
+      gl.uniform1i(P.u.uOldTex, 1);
+      gl.uniform3fv(P.u.uBg, this.bg || [0.06, 0.2, 0.36]);
+      gl.uniform3fv(P.u.uFill, this.fill || [0.03, 0.12, 0.23]);
+      gl.uniform3fv(P.u.uInk, this.ink || [0.94, 0.97, 1.0]);
+      gl.uniform3fv(P.u.uGrid, this.grid || [0.24, 0.47, 0.72]);
+      gl.uniform2f(P.u.uRes, w, h);
+      gl.uniform1f(P.u.uDpr, dpr);
+      gl.uniform1f(P.u.uXray, this.xray || 0);
+      gl.uniform1f(P.u.uSweep, sweep);
+      this._quad(P);
+    }
+
     _drawHalftone(pose, w, h, dpr) {
       const gl = this.gl;
       const target = this.fbo[0];
@@ -1727,13 +1992,32 @@ void main() {
     'tag_hamr_hybrid', 'tag_cheytac_scope',
   ]);
 
-  // Vertex ranges to draw for a mesh whose triangles/edges are partitioned into
-  // [body, tag_sight_on, tag_sight_off+tag_rail]. Bare irons draw body + sight_on;
-  // mounting an optic hides tag_sight_on (carry handles / raised iron sights) and
-  // reveals tag_sight_off (folded sights) + tag_rail.
-  function meshRanges(part, kind, opticMounted) {
+  // Vertex ranges to draw for a mesh whose triangles/edges are partitioned either:
+  // - into IW5 [body, tag_sight_on, tag_sight_off+tag_rail] (`part.groups`), or
+  // - into T4 per-bone attachment buckets (`part.hideParts`), skipping any bone
+  //   named in the weapon variant's `hideTags` set.
+  function meshRanges(part, kind, opticMounted, hideSet) {
     const unit = kind === 'tris' ? 3 : 6;
     const total = kind === 'tris' ? part.triCount : part.count;
+    const hp = part.hideParts;
+    if (hp && hp.names && hp[kind]) {
+      const counts = hp[kind];
+      const out = [];
+      let off = 0;
+      for (let i = 0; i < hp.names.length; i++) {
+        const cnt = (counts[i] || 0) * unit;
+        const nm = hp.names[i];
+        if (cnt && (!nm || !hideSet || !hideSet.has(nm))) {
+          if (out.length && out[out.length - 1][0] + out[out.length - 1][1] === off) {
+            out[out.length - 1][1] += cnt;
+          } else {
+            out.push([off, cnt]);
+          }
+        }
+        off += cnt;
+      }
+      return out;
+    }
     const g = part.groups && part.groups[kind];
     if (!g) return total ? [[0, total]] : [];
     const [n0, n1, n2] = g;
@@ -1787,23 +2071,44 @@ void main() {
   ];
 
   // Linearly interpolate an extracted MW3 adsFireAnim / fireAnim tag_weapon
-  // keyframe track at `age` seconds after a shot leaves the barrel.
-  function sampleFireAnim(anim, age) {
-    if (!anim || !anim.frames || anim.frames.length < 2 || age < 0) return null;
+  // keyframe track at `age` seconds after a shot leaves the barrel. When the
+  // anim's base pose (`tag_torso * tag_weapon` in `tag_ads` space) differs
+  // from this weapon's `restPose` (e.g. M4 fire anim on AK-47), adds the exact
+  // cross-weapon offset during the shot and blends back to rest over 50 ms.
+  function sampleFireAnim(anim, age, restPose) {
+    if (!anim || !anim.frames || !anim.frames.length || age === undefined || age < 0) return null;
     const fps = anim.fps || 30;
-    const f = age * fps;
     const last = anim.frames.length - 1;
-    if (f >= last) return null;
-    const i = Math.floor(f);
-    const u = f - i;
-    const a = anim.frames[i], b = anim.frames[Math.min(last, i + 1)];
+    const dur = last > 0 ? (last / fps) : 0.14;
+    const blendOut = 0.05;
+    if (age >= dur + blendOut) return [0, 0, 0, 0, 0, 0];
+    let fr;
+    if (last === 0 || age >= dur) {
+      fr = anim.frames[last];
+    } else {
+      const f = age * fps;
+      const i = Math.floor(f);
+      const u = f - i;
+      const a = anim.frames[i], b = anim.frames[Math.min(last, i + 1)];
+      fr = [
+        a[0] + (b[0] - a[0]) * u,
+        a[1] + (b[1] - a[1]) * u,
+        a[2] + (b[2] - a[2]) * u,
+        a[3] + (b[3] - a[3]) * u,
+        a[4] + (b[4] - a[4]) * u,
+        a[5] + (b[5] - a[5]) * u,
+      ];
+    }
+    const base = anim.base;
+    const hasBase = base && restPose && base.length >= 6 && restPose.length >= 6;
+    const w = age > dur ? Math.max(0, 1 - (age - dur) / blendOut) : 1;
     return [
-      a[0] + (b[0] - a[0]) * u,
-      a[1] + (b[1] - a[1]) * u,
-      a[2] + (b[2] - a[2]) * u,
-      a[3] + (b[3] - a[3]) * u,
-      a[4] + (b[4] - a[4]) * u,
-      a[5] + (b[5] - a[5]) * u,
+      ((hasBase ? base[0] - restPose[0] : 0) + fr[0]) * w,
+      ((hasBase ? base[1] - restPose[1] : 0) + fr[1]) * w,
+      ((hasBase ? base[2] - restPose[2] : 0) + fr[2]) * w,
+      ((hasBase ? base[3] - restPose[3] : 0) + fr[3]) * w,
+      ((hasBase ? base[4] - restPose[4] : 0) + fr[4]) * w,
+      ((hasBase ? base[5] - restPose[5] : 0) + fr[5]) * w,
     ];
   }
 
@@ -1965,6 +2270,8 @@ void main() {
         tris: buf(tri), nrms: buf(nrm), triCount: idx.length,
         lines: buf(line), count: E * 6,
         groups,
+        hideParts: mesh.hideParts || null,
+        opticLens: mesh.opticLens || null,
         bounds: bn,
         tags: mesh.tags || {},
         frontY, frontX, rearY, rearX,
@@ -2081,29 +2388,70 @@ void main() {
       const adsVFov = Math.max(32, Math.min(86, codVFov(opts.adsFov43 || 50)));
       const fovDeg = hipVFov + (adsVFov - hipVFov) * adsT;
 
-      // Camera eye sits at realistic MW3 cheek-weld distance behind the rear sight
-      // so the rear aperture frames naturally while the front sight sits deeper
-      // down the barrel toward the muzzle, never clipping the rear sight on kickback.
-      const eyeBack = len > 18 ? Math.max(5.8, len * 0.165) : 6.5;
-      const hasRearSight = opticX === null && base.rearY >= base.frontY - 1.2 && base.rearX < rearRefX;
-      const eyeX = hasRearSight
-        ? Math.min(rearRefX - eyeBack, base.rearX - 4.3)
-        : (rearRefX - eyeBack);
-      const effPitch = sightPitchDeg * adsT;
-      const adsEyeY = sightY - (effPitch ? Math.tan(rad(effPitch)) * (base.frontX - eyeX) : 0);
-      const hipZoomComp = 52 / hipVFov;
-      const hipEyeY = sightY + 2.35 * hipZoomComp;
-      const eyeY = hipEyeY + (adsEyeY - hipEyeY) * adsT;
-      const eyeZ = sightZ - 2.95 * hipZoomComp * (1 - adsT);
-      const maxSafeNear = hasRearSight ? Math.max(0.45, (base.rearX - eyeX) - 2.9) : 1.8;
-      const near = Math.min(maxSafeNear, 0.9 + (Math.max(0.9, (rearRefX - eyeX) * 0.22) - 0.9) * adsT);
-      const far = len + (rearRefX - eyeX) + 30;
+      // Prefer exact adsUpAnim + idleAnim camera-space pose (`adsPose` /
+      // `hipPose` / `restPose` from common_mp.ff) whenever available so both
+      // hipfire holding position and ADS sights match in-game alignment.
+      const ap = asset.adsPose;
+      const rp = asset.hipPose || asset.restPose;
+      const hideSet = (asset.hideTags && asset.hideTags.length) ? new Set(asset.hideTags) : null;
+      const useExactAds = opticY === null && ap && ap.length >= 6 && (
+        !!asset.exactAdsPose
+        || (Math.abs((-ap[1]) - bn[4]) < 1.25 && Math.abs(-ap[2]) < 0.5)
+      );
+      let eyeX, eyeY, eyeZ, effPitch = 0, near, far;
+      let adsRotM = null;
+      if (useExactAds) {
+        const adsEyeX = -ap[0];
+        const adsEyeY = -ap[1];
+        const adsEyeZ = -ap[2];
+        const hasHip = rp && rp.length >= 3;
+        const hipEyeX = hasHip ? -rp[0] : (adsEyeX - 3.5);
+        const hipEyeY = hasHip ? -rp[1] : (adsEyeY + 1.2);
+        const hipEyeZ = hasHip ? -rp[2] : (adsEyeZ - 2.7);
+        eyeX = hipEyeX + (adsEyeX - hipEyeX) * adsT;
+        eyeY = hipEyeY + (adsEyeY - hipEyeY) * adsT;
+        eyeZ = hipEyeZ + (adsEyeZ - hipEyeZ) * adsT;
+        sightZ = eyeZ;
+        const hasHipRot = hasHip && rp.length >= 6;
+        const hUp = hasHipRot ? (rp[3] || 0) : 0;
+        const hRight = hasHipRot ? (rp[4] || 0) : 0;
+        const hRoll = hasHipRot ? (rp[5] || 0) : 0;
+        const aUp = hUp + ((ap[3] || 0) - hUp) * adsT;
+        const aRight = hRight + ((ap[4] || 0) - hRight) * adsT;
+        const aRoll = hRoll + ((ap[5] || 0) - hRoll) * adsT;
+        if (Math.abs(aUp) > 1e-4 || Math.abs(aRight) > 1e-4 || Math.abs(aRoll) > 1e-4) {
+          adsRotM = M4.mul(M4.rotY(-rad(aRight)), M4.mul(M4.rotZ(rad(aUp)), M4.rotX(rad(aRoll))));
+        }
+        near = 0.25;
+        far = Math.max(60, len + Math.abs(eyeX) + 30);
+      } else {
+        // Fallback for mounted optics (aligned via tag_reticle_attach) and T4 /
+        // weapons without adsUpAnim (bare snipers, riot shield, launchers).
+        const eyeBack = len > 18 ? Math.max(5.8, len * 0.165) : 6.5;
+        const hasRearSight = opticX === null && base.rearY >= base.frontY - 1.2 && base.rearX < rearRefX;
+        const adsEyeX = (opticY !== null && ap && ap.length >= 3 && Math.abs(-ap[2]) < 0.5)
+          ? Math.min(-ap[0], opticX - 4.0)
+          : (hasRearSight ? Math.min(rearRefX - eyeBack, base.rearX - 4.3) : (rearRefX - eyeBack));
+        effPitch = sightPitchDeg * adsT;
+        const adsEyeY = sightY - (effPitch ? Math.tan(rad(effPitch)) * (base.frontX - adsEyeX) : 0);
+        const hipZoomComp = 52 / hipVFov;
+        const hasHip = rp && rp.length >= 3 && Math.abs(-rp[2]) < 6.0;
+        const hipEyeX = hasHip ? -rp[0] : adsEyeX;
+        const hipEyeY = hasHip ? -rp[1] : (sightY + 2.35 * hipZoomComp);
+        const hipEyeZ = hasHip ? -rp[2] : (sightZ - 2.95 * hipZoomComp);
+        eyeX = hipEyeX + (adsEyeX - hipEyeX) * adsT;
+        eyeY = hipEyeY + (adsEyeY - hipEyeY) * adsT;
+        eyeZ = hipEyeZ + (sightZ - hipEyeZ) * adsT;
+        const maxSafeNear = hasRearSight ? Math.max(0.25, (base.rearX - eyeX) - 2.9) : 0.45;
+        near = Math.min(maxSafeNear, 0.45 + (Math.max(0.35, (rearRefX - eyeX) * 0.18) - 0.45) * adsT);
+        far = Math.max(60, len + Math.abs(rearRefX - eyeX) + 30);
+      }
 
       // 1. Real extracted MW3 adsFireAnim / fireAnim on tag_weapon (0,0,0), with
       //    procedural rear-grip muzzle whip fallback when no XAnim is cached.
       const imp = opts.impulse || 0;
       const animSample = (opts.fireAnim && opts.shotAge !== undefined)
-        ? sampleFireAnim(opts.fireAnim, opts.shotAge) : null;
+        ? sampleFireAnim(opts.fireAnim, opts.shotAge, asset.restPose) : null;
       let whipM;
       if (animSample) {
         const [tx, ty, tz, upDeg, rightDeg, rollDeg] = animSample;
@@ -2127,31 +2475,35 @@ void main() {
           M4.mul(M4.rotZ(whipUp), M4.mul(M4.rotX(whipRoll), M4.trans(-gripX, -gripY, 0)))
         );
       }
+      if (adsRotM) whipM = M4.mul(adsRotM, whipM);
 
       // 2. Engine gunAngles + BG_CalculateWeaponMovement_Sway (0x439ea0 / 0x43a830
-      //    / 0x47bc80): rotates around the camera eye origin and shifts off-center,
-      //    so hard-kicking guns physically jump & rattle off the center of screen.
+      //    / 0x47bc80) + stance hipfire offsets (duckedOfs* / proneOfs*, 0x4397d0):
+      //    rotates around the camera eye origin and shifts off-center.
       const rotScale = opts.rotScale !== undefined ? opts.rotScale : 1.0;
       const swayUp = opts.swayY || 0;
       const swayRight = opts.swayX || 0;
       const swayOffH = opts.swayOffX || 0; // +Z right in gun-local inches
       const swayOffV = opts.swayOffY || 0; // +Y up in gun-local inches
+      const stanceF = opts.stanceOffF || 0;
+      const stanceR = opts.stanceOffR || 0;
+      const stanceU = opts.stanceOffU || 0;
       const reloadT = Math.max(0, Math.min(1, opts.reloadFrac || 0));
       const reloadDrop = Math.sin(reloadT * Math.PI);
       const upRad = rad((opts.gunUp || 0) * rotScale + swayUp - reloadDrop * 22);
       const rightRad = rad((opts.gunRight || 0) * rotScale + swayRight - reloadDrop * 14);
       const reloadRoll = rad(-reloadDrop * 34);
       const eyePivotM = M4.mul(
-        M4.trans(eyeX, eyeY - reloadDrop * 1.6 + swayOffV, sightZ + swayOffH),
+        M4.trans(eyeX + stanceF, eyeY - reloadDrop * 1.6 + swayOffV + stanceU, eyeZ + swayOffH + stanceR),
         M4.mul(
           M4.rotY(-rightRad),
-          M4.mul(M4.rotZ(upRad), M4.mul(M4.rotX(reloadRoll), M4.trans(-eyeX, -eyeY, -sightZ)))
+          M4.mul(M4.rotZ(upRad), M4.mul(M4.rotX(reloadRoll), M4.trans(-eyeX, -eyeY, -eyeZ)))
         )
       );
       const recoilM = M4.mul(eyePivotM, whipM);
 
-      // Hipfire angles the gun slightly inward toward screen centre, fading to 0 in ADS.
-      const hipScale = 1 - adsT;
+      // Hipfire inward angle only for fallback (exact MW3 restPose already holds true hipfire pose).
+      const hipScale = (useExactAds && rp) ? 0 : (1 - adsT);
       const hipTurn = hipScale > 0.001
         ? M4.mul(M4.rotY(rad(3.4 * hipScale)), M4.rotZ(rad(-1.6 * hipScale))) : null;
       const gunWorld = hipTurn ? M4.mul(hipTurn, recoilM) : recoilM;
@@ -2165,11 +2517,13 @@ void main() {
       const vp = M4.mul(proj, view);
       const cam = [eyeX, eyeY, eyeZ];
 
-      // Project the mounted optic's 3D glass window & collimated reticle point
-      // through the exact same vp * gunWorld matrix so red dots kick, roll, and
-      // sway in lockstep with adsFireAnim + gunAngles + BG_CalculateWeaponMovement_Sway.
+      // Project the mounted optic's (IW5) or baked optic's (T4) 3D glass window
+      // & collimated reticle point through the exact same vp * gunWorld matrix so
+      // reticles kick, roll, and sway in lockstep with adsFireAnim + gunAngles + sway.
       this.lastReticle = null;
-      if (opticY !== null && opticLensX !== null) {
+      const bakedLens = (opticY === null && asset.opticBone && base.opticLens)
+        ? base.opticLens[asset.opticBone] : null;
+      if ((opticY !== null && opticLensX !== null) || bakedLens) {
         const xformPt = (m, px, py, pz) => [
           m[0] * px + m[4] * py + m[8] * pz + m[12],
           m[1] * px + m[5] * py + m[9] * pz + m[13],
@@ -2185,13 +2539,29 @@ void main() {
             y: (0.5 - cy / cw * 0.5) * opts.h,
           };
         };
-        const lensW = xformPt(gunWorld, opticLensX, sightY, 0);
-        // Collimated reflex focus ~38 in ahead of the lens: delivers the full
-        // adsFireAnim pitch/roll jump + gunAngles kick off center without being
-        // cancelled by translational housing sway, while keeping natural parallax
-        // inside the reflex glass window.
-        const retW = xformPt(gunWorld, opticLensX + 38.0, sightY, 0);
-        const edgeW = xformPt(gunWorld, opticLensX, sightY + opticGlassR, 0);
+        let lensW, retW, edgeW, retKind;
+        if (opticY !== null && opticLensX !== null) {
+          lensW = xformPt(gunWorld, opticLensX, sightY, 0);
+          // Collimated reflex focus ~38 in ahead of the lens: delivers the full
+          // adsFireAnim pitch/roll jump + gunAngles kick off center without being
+          // cancelled by translational housing sway, while keeping natural parallax
+          // inside the reflex glass window.
+          retW = xformPt(gunWorld, opticLensX + 38.0, sightY, 0);
+          edgeW = xformPt(gunWorld, opticLensX, sightY + opticGlassR, 0);
+          retKind = 'reddot';
+        } else {
+          const [lx, ly, lz, lr] = bakedLens;
+          lensW = xformPt(gunWorld, lx, ly, lz);
+          // Aim forward along the camera sight axis in gun-local space (undoing
+          // static adsRotM cant) so the reticle sits dead-centre at rest while
+          // still kicking & rolling with fireAnim + gunAngles + sway.
+          const fx = adsRotM ? adsRotM[0] : 1;
+          const fy = adsRotM ? adsRotM[4] : 0;
+          const fz = adsRotM ? adsRotM[8] : 0;
+          retW = xformPt(gunWorld, lx + fx * 38.0, ly + fy * 38.0, lz + fz * 38.0);
+          edgeW = xformPt(gunWorld, lx, ly + lr, lz);
+          retKind = asset.opticKind || 'aperture';
+        }
         const lensCss = projCss(lensW);
         const retCss = projCss(retW);
         const edgeCss = projCss(edgeW);
@@ -2202,6 +2572,7 @@ void main() {
             lensX: lensCss.x,
             lensY: lensCss.y,
             lensR: edgeCss ? Math.max(6, Math.hypot(edgeCss.x - lensCss.x, edgeCss.y - lensCss.y)) : 28,
+            kind: retKind,
           };
         }
       }
@@ -2236,7 +2607,7 @@ void main() {
         gl.vertexAttribPointer(F.a.aPos, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, d.gpu.nrms);
         gl.vertexAttribPointer(F.a.aNrm, 3, gl.FLOAT, false, 0, 0);
-        for (const [first, count] of meshRanges(d.gpu, 'tris', !d.mount && opticY !== null)) {
+        for (const [first, count] of meshRanges(d.gpu, 'tris', !d.mount && opticY !== null, !d.mount ? hideSet : null)) {
           gl.drawArrays(gl.TRIANGLES, first, count);
         }
       }
@@ -2269,7 +2640,7 @@ void main() {
           gl.uniformMatrix4fv(L.u.uModel, false, m);
           gl.bindBuffer(gl.ARRAY_BUFFER, d.gpu.lines);
           for (const [n, size, off] of attrs) gl.vertexAttribPointer(L.a[n], size, gl.FLOAT, false, stride, off);
-          for (const [first, count] of meshRanges(d.gpu, 'edges', !d.mount && opticY !== null)) {
+          for (const [first, count] of meshRanges(d.gpu, 'edges', !d.mount && opticY !== null, !d.mount ? hideSet : null)) {
             gl.drawArrays(gl.TRIANGLES, first, count);
           }
         }

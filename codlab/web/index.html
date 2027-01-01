@@ -23,7 +23,7 @@
   // browser that kept Classic opens in: that look is no longer offered.
   try {
     var t = localStorage.getItem('codlab.theme');
-    document.documentElement.dataset.theme = t === 'acid' ? 'acid' : 'fieldunit';
+    document.documentElement.dataset.theme = (t === 'acid' || t === 'ordnance') ? t : 'fieldunit';
     var c = localStorage.getItem('codlab.crt');
     if (c === '1') c = 'screen';     // stored before the setting had three positions
     if (c === 'scopes' || c === 'screen') document.documentElement.dataset.crt = c;
@@ -319,20 +319,32 @@
                     title="Toggle synthesized gunshot and hitmarker sound">Sound on</button>
             <button id="btnRangeAmmo" class="btn btn-ghost btn-sm" type="button" aria-pressed="false"
                     title="Fire endlessly without reloading">∞ Ammo</button>
-            <label class="range-sens" title="MW3 mouse sensitivity (auto-loaded from players/config_mp.cfg)">Sens
+            <span class="range-stance" role="group" aria-label="Stance">
+              <button id="btnRangeStand" class="btn btn-ghost btn-sm is-on" data-range-stance="stand" type="button" aria-pressed="true"
+                      title="Standing stance (Space)">Stand</button>
+              <button id="btnRangeCrouch" class="btn btn-ghost btn-sm" data-range-stance="crouch" type="button" aria-pressed="false"
+                      title="Crouch (C) — tightens hip spread &amp; lowers eye height">Crouch</button>
+              <button id="btnRangeProne" class="btn btn-ghost btn-sm" data-range-stance="prone" type="button" aria-pressed="false"
+                      title="Prone (Z or Ctrl) — tightest hip spread, lowest sway &amp; eye height">Prone</button>
+            </span>
+            <label class="range-sens" title="Spray wall distance in metres ([ / ] keys, Shift for 5m)">Wall
+              <input id="rangeWallDist" type="range" min="5" max="40" step="1" value="12">
+              <span id="rangeWallDistVal" class="val">12m</span>
+            </label>
+            <label class="range-sens" title="Game mouse sensitivity (auto-loaded from config_mp.cfg)">Sens
               <input id="rangeSens" type="range" min="0.2" max="10" step="0.1" value="1.0">
               <span id="rangeSensVal" class="val">1.0</span>
             </label>
-            <label class="range-sens" title="MW3 cg_fovScale (auto-loaded from players/config_mp.cfg)">FOV×
+            <label class="range-sens" title="Game cg_fovScale (auto-loaded from config_mp.cfg)">FOV×
               <input id="rangeFovScale" type="range" min="0.65" max="1.60" step="0.05" value="1.00">
               <span id="rangeFovInfo" class="val">1.00</span>
             </label>
             <button id="btnRangeClearWall" class="btn btn-ghost btn-sm" type="button"
                     title="Clear bullet holes from the spray wall (X)">Clear wall</button>
             <button id="btnRangeReset" class="btn btn-ghost btn-sm" type="button"
-                    title="Reset targets, spray wall, and accuracy stats (C)">Reset</button>
+                    title="Reset targets, spray wall, and accuracy stats (Backspace)">Reset</button>
           </div>
-          <span class="range-hint muted">Click viewport to lock mouse · LMB fire · RMB ADS · Q toggle ADS · R reload · X clear wall · Esc unlock</span>
+          <span class="range-hint muted">Click viewport to lock · LMB fire · RMB ADS · Q toggle ADS · C crouch · Z/Ctrl prone · Space stand · [ ] wall dist · R reload · X clear · Esc unlock</span>
         </div>
         <figure class="chart-card range-card">
           <canvas id="rangeCanvas"></canvas>

@@ -4,6 +4,20 @@ All notable player-facing changes to **CoD Weapon Lab** for Call of Duty: Modern
 
 ---
 
+## v1.2.0: Shooting Range Stances, Movable Spray Wall & Exact ADS Alignment
+
+### Shooting Range Upgrades
+- **Stand, Crouch & Prone Stances:** Switch stances live in the 3D Shooting Range using toolbar buttons or hotkeys (`C` crouch, `Z` or tap `Ctrl` prone, `Space` stand). Eye height (`60 / 40 / 11 u`), hipfire spread bounds and decay, hipfire viewmodel offsets, and LMG/Sniper crouch and prone recoil scaling match stock MW3 behavior, and weapons flagged `blocksProne` automatically block going prone.
+- **Engine-Accurate Idle Breathing Sway:** Added IW5 idle breathing sway in hipfire and ADS (with stance scaling and ADS sway ramp-in) feeding directly into both the 3D viewmodel and ADS shot trajectories, plus engine-accurate ADS spread blending.
+- **Movable 5m-40m Spray Wall:** Slide the recoil spray wall along its floor rail from 5m to 40m using the toolbar slider or `[` / `]` keys (hold `Shift` for 5m steps). Bullet holes track with the wall, and the wall depth-sorts cleanly in front of or behind range targets.
+- **Range Controls & HUD Polish:** Canvas click and pointer lock now blur focused sliders so hotkeys (`X`, `C`, `Z`, `R`, `Space`, `[`, `]`) never get swallowed, Reset moved to `Backspace` to free `C` for crouch, and the HUD now shows active stance, live hip spread degrees, and spray wall distance.
+
+### 3D Sight Alignment & UI Polish
+- **Exact In-Game ADS & Hipfire Pose Extraction:** Extracts IW5 `adsUpAnim` and `idleAnim` poses from `common_mp.ff` (`FORMAT 10`) and composes full `tag_torso * tag_weapon` fire animations, matching in-game ADS/hipfire sight alignment and fixing cross-weapon fire-animation swap offsets with a smooth 50 ms return to rest.
+- **Cleaner Viewer & Theme Tooltips:** Removed the redundant Test Fire button from the Field Unit and Acid 3D model headers (live firing is now unified in the Range tab), improved theme-aware chart tooltip contrast and padding, and improved `config_mp.cfg` detection for unquoted `seta` settings and profile folders.
+
+---
+
 ## v1.1.0: Interactive 3D Shooting Range, True-Engine Recoil Preview & Plutonium Patch Guard
 
 ### Interactive 3D Shooting Range

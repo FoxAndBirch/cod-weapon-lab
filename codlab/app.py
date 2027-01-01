@@ -662,15 +662,28 @@ class App:
         :meth:`weapon_art_status` and asks again. Always from the stock zone:
         the models are the game's, and an installed core patch changes none.
         """
-        if game_id != "iw5":
-            return {"state": "unsupported", "reason": "Only Modern Warfare 3 models are read."}
-        from .games.iw5 import weaponart
+        if game_id not in ("iw5", "t4"):
+            return {"state": "unsupported", "reason": "Models are read for Modern Warfare 3 and World at War."}
         a = self.adapter(game_id)
         zone = next((z for z in a.source_files() if z.name == "common_mp.ff"), None)
         if zone is None or not zone.exists():
             return {"state": "no-game",
-                    "reason": "Set the Modern Warfare 3 folder in Settings to draw its weapons."}
+                    "reason": f"Set the {a.display} folder in Settings to draw its weapons."}
         lib = self._model_library(game_id)
+        if game_id == "t4":
+            from .games.t4 import weaponart as t4_art
+            running = lib.start(
+                zone, lambda: t4_art.wanted_models(self.import_stock(game_id)), retry=retry)
+            status = lib.status()
+            if running:
+                return {**status, "state": "extracting"}
+            if status.get("state") == "error":
+                return status
+            weapon = self.import_stock(game_id).get(name)
+            if weapon is None:
+                raise KeyError(f"no stock weapon {name!r}")
+            return t4_art.plan(weapon, lib, variant=variant)
+        from .games.iw5 import weaponart
         extras: list[Path] = []
         try:
             wrapped_pluto = a._wrapped_plutonium_common()
@@ -724,7 +737,7 @@ class App:
 
     def weapon_fire_anim(self, game_id: str, anim: str) -> dict[str, Any]:
         """Extracted tag_weapon fire-animation curve for an xanim name, if available."""
-        if game_id != "iw5":
+        if game_id not in ("iw5", "t4"):
             return {"name": anim, "anim": None}
         lib = self._model_library(game_id)
         return {"name": anim, "anim": lib.fire_anim(anim)}
